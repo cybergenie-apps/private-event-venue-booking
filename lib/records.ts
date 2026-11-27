@@ -138,6 +138,11 @@ export async function prepareRecord(
     } else assertOperator(profile);
     if (entity.key === "ticket" && previous?.status !== status && status === "approved") assertManager(profile);
   }
+  if (profile && previous?.kind === "pass" && previous.status !== status && ["active","paused","ended"].includes(status)) {
+    const subscription = must(await db.from("app_payments").select("id").eq("record_id",previous.id)
+      .not("provider_subscription","is",null).eq("status","paid").limit(1));
+    if (subscription?.length) throw new AppError("Use the subscription controls for a Stripe-managed membership.",409,"PAYMENT");
+  }
   const input: RecordDraft = { ...draft, data: { ...draft.data } };
   const profileLocation = profile?.role === "staff" && profile.location_id;
   if (profileLocation && !previous && entity.fields.some((field) => field.key === "location") && !input.data?.location) {

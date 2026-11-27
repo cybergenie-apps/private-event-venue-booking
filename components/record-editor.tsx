@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { AppRecord, Charge, Conversion, Entity, EventRow, FileRow, MessageRow, PaymentPurpose, PortalView, Profile, RecordDraft } from "@/lib/model";
 import { allowedStates, isOperator, labelFor, numberValue, stringValue } from "@/lib/model";
 import { allowedPayments } from "@/lib/payment-rules";
-import { fieldToDraft } from "@/lib/validation";
+import { centsInput, fieldToDraft } from "@/lib/validation";
 import {
   defaultValue, displayDate, displayDetail, Failure, FieldInput, Glyph, lineItems, messageOf, Money, requestJson, sendFile, Status,
 } from "./ui";
@@ -37,6 +37,8 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   const [share,setShare] = useState("");
   const [checkout,setCheckout] = useState<Checkout|null>(null);
   const [refund,setRefund] = useState("");
+  const [priceItem,setPriceItem] = useState("");
+  const [billingAction,setBillingAction] = useState<"pause"|"resume"|"cancel"|null>(null);
   const [refundAmount,setRefundAmount] = useState("");
   const operator = isOperator(profile);
   const editable = operator || profile.role === "vendor" && record?.kind === "ticket";
@@ -119,6 +121,19 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
       setNotice(result.status === "requested" ? "Refund requested. The provider event will update the balance." : "Refund recorded.");
     });
   }
+  async function manageBilling() {
+    if (!billingAction) return;
+    await run(async () => {
+      const result = await requestJson<{status:string}>("payments/subscription",{id,command:billingAction});
+      setBillingAction(null); await updateDetails();
+      const next = await requestJson<{records:AppRecord[]}>("workspace");
+      const latest=next.records.find((row)=>row.id===id);
+      if(latest){setStatus(latest.status);setData(beginning(entity,latest));await onSave(latest);}
+      setNotice("Subscription "+result.status+".");
+    });
+  }
+  const priced = records.filter((row)=>row.kind==="price_item"&&row.status==="active");
+  const subscribed = detail?.payments.some((item)=>item.period && item.provider_subscription && item.status==="paid");
   const choices = record && profile.role !== "vendor" ? allowedStates(entity,record.status)
     : record && profile.role === "vendor" ? allowedStates(entity,record.status).filter((item)=>[record.status,"scheduled","in_progress","completed"].includes(item))
     : entity.states;
@@ -149,6 +164,16 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
             {entity.fields.filter((field)=>operator || ["starts_at","ends_at","resolution"].includes(field.key)).map((field)=><FieldInput key={field.key}
               field={field} timezone={timeZone} value={data[field.key]} records={records} people={people}
               change={(value)=>setData((before)=>({...before,[field.key]:value}))}/>)}
+            {operator && priced.length && entity.fields.some((field)=>field.key==="line_items") ? <div className="field wide">
+              <label htmlFor="price-book-select">Use the price book</label>
+              <div className="actions"><select id="price-book-select" value={priceItem} onChange={(event)=>setPriceItem(event.target.value)}>
+                <option value="">Choose a price item</option>{priced.map((row)=><option value={row.id} key={row.id}>
+                  {row.title} · {Money(row.amount_cents)}</option>)}</select>
+                <button type="button" className="button subtle" disabled={!priceItem}
+                  onClick={()=>{const item=priced.find((row)=>row.id===priceItem);if(!item)return;
+                    setData((previous)=>({...previous,line_items:[...(Array.isArray(previous.line_items)?previous.line_items:[]),
+                      {description:item.title,quantity:1,price:centsInput(item.amount_cents)}]}));setPriceItem("");}}>
+                  Add from price book</button></div></div>:null}
           </div>
           {entity.fields.some((field)=>field.type==="datetime") ? <p className="muted">Times in {timeZone.replaceAll("_"," ")}.</p>:null}
         </form>: null}
@@ -211,6 +236,16 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
             {["owner","manager"].includes(profile.role) && ["paid","issue"].includes(item.status) && item.provider_intent && item.refunded<item.amount ?
               <button className="button small subtle" onClick={()=>{setRefund(item.id);setRefundAmount("");}}>Refund</button>:null}
           </li>)}</ul>:null}
+          {subscribed && record.kind==="pass" && record.status!=="ended" && ["owner","manager"].includes(profile.role) ? <div className="actions">
+            {record.status==="active" ? <button type="button" className="button subtle" disabled={busy} onClick={()=>setBillingAction("pause")}>Pause billing</button>:null}
+            {record.status==="paused" ? <button type="button" className="button subtle" disabled={busy} onClick={()=>setBillingAction("resume")}>Resume billing</button>:null}
+            <button type="button" className="button subtle" disabled={busy} onClick={()=>setBillingAction("cancel")}>End subscription</button>
+          </div>:null}
+          {billingAction ? <div className="notice panel-gap">
+            <p>Confirm {billingAction==="cancel"?"ending this subscription":billingAction+" billing"}.</p>
+            <div className="actions"><button type="button" className="button primary" disabled={busy} onClick={manageBilling}>Confirm billing change</button>
+              <button type="button" className="button subtle" onClick={()=>setBillingAction(null)}>Back</button></div>
+          </div>:null}
           {refund ? <form onSubmit={requestRefund} className="panel pad nested-form">
             <label className="field"><span>Refund amount (blank for remaining)</span><input type="number" min="0.01" step="0.01"
               value={refundAmount} onChange={(event)=>setRefundAmount(event.target.value)}/></label>

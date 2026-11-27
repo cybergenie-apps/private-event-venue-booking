@@ -24,7 +24,7 @@ function cli(args) {
 
 console.log("Starting the local Supabase containers and applying migrations…");
 cli(["start"]);
-if (ci) cli(["db","reset","--local"]);
+if (ci) cli(["db","reset"]);
 const status = cli(["status","-o","env"]);
 const values = Object.fromEntries(status.split(/\r?\n/).map((line) => line.match(/^([A-Z_]+)=["']?([^"']*)["']?$/)).filter(Boolean).map((match) => [match[1],match[2]]));
 const api = values.API_URL ?? values.SUPABASE_URL;

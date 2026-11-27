@@ -64,6 +64,15 @@ export function PublicPortal({token}:{token:string}) {
     } catch(error) { setError(messageOf(error)); }
     finally {setBusy(false);}
   }
+  async function openBilling() {
+    setBusy(true);setError("");
+    try {
+      const result = await requestJson<{url:string|null}>("payments/subscription",{token,command:"portal"});
+      if (result.url) window.location.assign(result.url);
+      else setNotice("Local demo. The Stripe account holder can enable the live billing portal.");
+    } catch(error) {setError(messageOf(error));}
+    finally {setBusy(false);}
+  }
   async function upload(photo:File) {
     setBusy(true);setError("");
     try { await sendFile(photo,{token});setNotice("Photo attached to your work order."); }
@@ -111,6 +120,8 @@ export function PublicPortal({token}:{token:string}) {
         {record.canMessage ? <button className="button subtle" onClick={() => {setCommand("message");setFormText("");}}>
           {record.kind === "reservation" ? "Request a change" : "Send an update"}</button> : null}
         {record.canCancel ? <button className="button subtle" onClick={() => {setCommand("cancel");setFormText("");}}>Cancel request</button> : null}
+        {record.kind === "pass" && ["active","overdue","paused"].includes(record.status) && ["month","year"].includes(String(record.data.period)) ?
+          <button className="button subtle" type="button" disabled={busy} onClick={openBilling}>Manage billing</button>:null}
         {record.kind === "pass" && record.status === "active" ? <Link className="button primary"
           href={"/request?mode=class&pass="+encodeURIComponent(token)}>Book with this pass</Link> : null}
       </div>

@@ -27,7 +27,7 @@ export async function recordDetails(profile:Profile,id:string) {
   const [messageResult,paymentResult,creditResult] = await Promise.all([
     db.from("app_messages").select("*").eq("record_id",id).order("created_at",{ascending:false}).limit(20),
     db.from("app_payments").select("*").eq("record_id",id).order("created_at",{ascending:false}).limit(20),
-    db.from("app_credit_uses").select("pass_id").eq("pass_id",id),
+    db.from("app_credit_uses").select("pass_id").eq("pass_id",id).eq("cycle",row.data.credit_cycle ?? 0),
   ]);
   return {files,events,messages:must(messageResult) as MessageRow[],
     payments:must(paymentResult) as Charge[],creditsUsed:(must(creditResult) as unknown[]).length};

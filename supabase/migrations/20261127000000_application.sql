@@ -57,9 +57,10 @@ create index app_allocations_lookup on public.app_allocations(resource_id, start
 
 create table public.app_credit_uses (
   enrollment_id uuid primary key references public.app_records(id) on delete cascade,
-  pass_id uuid not null references public.app_records(id)
+  pass_id uuid not null references public.app_records(id),
+  cycle integer not null default 0 check (cycle >= 0)
 );
-create index app_credit_uses_pass on public.app_credit_uses(pass_id);
+create index app_credit_uses_pass on public.app_credit_uses(pass_id,cycle);
 
 create table public.app_portal_links (
   token_hash text primary key,
@@ -184,6 +185,7 @@ declare
   finish_at timestamptz := (p_row->>'ends_at')::timestamptz;
   hold timestamptz := (p_row->>'hold_until')::timestamptz;
   cap integer;
+  pass_cycle integer;
 begin
   select * into previous from public.app_records where id = rid for update;
   if previous.id is not null then
@@ -243,14 +245,16 @@ begin
       or (pass.data->>'expires_on')::date < current_date then
       raise exception 'CREDIT: Select an active pass for this customer.';
     end if;
+    select cycle into pass_cycle from public.app_credit_uses where enrollment_id = rid and pass_id = p_credit;
+    pass_cycle := coalesce(pass_cycle,(pass.data->>'credit_cycle')::integer,0);
     if not coalesce((pass.data->>'unlimited')::boolean,false) and
-      (select count(*) from public.app_credit_uses where pass_id = p_credit and enrollment_id <> rid)
+      (select count(*) from public.app_credit_uses where pass_id = p_credit and cycle = pass_cycle and enrollment_id <> rid)
         >= coalesce((pass.data->>'credits')::integer,0) then
       raise exception 'CREDIT: This pass has no credits left.';
     end if;
   end if;
   if previous.kind = 'pass' and not coalesce((p_row->'data'->>'unlimited')::boolean,false)
-    and (select count(*) from public.app_credit_uses where pass_id = rid) >
+    and (select count(*) from public.app_credit_uses where pass_id = rid and cycle = coalesce((previous.data->>'credit_cycle')::integer,0)) >
       coalesce((p_row->'data'->>'credits')::integer,0) then
     raise exception 'CREDIT: The pass has already used more credits than this new balance allows.';
   end if;
@@ -293,7 +297,7 @@ begin
     select rid, unnest(p_resources), begin_at, finish_at, p_quantity, hold;
   delete from public.app_credit_uses where enrollment_id = rid;
   if p_credit is not null then
-    insert into public.app_credit_uses values (rid,p_credit);
+    insert into public.app_credit_uses(enrollment_id, pass_id, cycle) values (rid,p_credit,pass_cycle);
   end if;
   insert into public.app_events(record_id,actor_id,type,detail)
     values (rid,p_actor,case when previous.id is null then 'created'
@@ -326,7 +330,10 @@ begin
     insert into public.app_records(kind,title,status,data) values
       ('customer',p_contact->>'name','active',p_contact - 'name') returning * into contact;
   end if;
-  if contact.id is not null then p_row := p_row || jsonb_build_object('customer_id',contact.id); end if;
+  if contact.id is not null then
+    p_row := p_row || jsonb_build_object('customer_id',contact.id,
+      'data',coalesce(p_row->'data','{}') || jsonb_build_object('customer',contact.id));
+  end if;
   saved := public.app_save_record(null,p_row,p_resources,p_quantity,p_credit,
     jsonb_build_object('origin','public'));
   insert into public.app_portal_links(token_hash,record_id,expires_at)
@@ -366,7 +373,7 @@ end
 $$;
 
 create function public.app_apply_payment(p_event_id text,p_payment uuid,p_category text,p_amount integer,
-  p_currency text,p_checkout text,p_intent text,p_subscription text)
+  p_currency text,p_checkout text,p_intent text,p_subscription text,p_occurred_at bigint default 0)
 returns text language plpgsql set search_path = public, pg_catalog as $$
 declare
   pay public.app_payments;
@@ -401,11 +408,13 @@ begin
       or pay.provider_subscription is distinct from p_subscription then return 'unmatched'; end if;
     state := case when p_category = 'renewal' then 'active'
       when p_category = 'subscription_ended' then 'ended' else 'overdue' end;
-    if item.status not in ('cancelled','archived') then
-      update public.app_records set status=state, data=data ||
+    if item.status not in ('cancelled','archived','ended') and
+      p_occurred_at >= coalesce((item.data->>'last_billing_timestamp')::bigint,0) then
+      update public.app_records set status=case when status = 'paused' and state <> 'ended' then status else state end, data=data ||
         jsonb_build_object('payment_status',case when p_category = 'renewal' then 'paid'
           when p_category = 'subscription_ended' then 'ended' else 'failed' end,
-          'last_billing_amount',p_amount,'last_billing_at',now()),
+          'credit_cycle',coalesce((data->>'credit_cycle')::integer,0)+case when p_category = 'renewal' then 1 else 0 end,
+          'last_billing_amount',p_amount,'last_billing_at',now(),'last_billing_timestamp',p_occurred_at),
         version=version+1,updated_at=now() where id=item.id;
     end if;
     insert into public.app_events (record_id,type,detail)
@@ -463,10 +472,10 @@ $$;
 revoke all on function public.app_save_record(uuid,jsonb,uuid[],integer,uuid,jsonb),
   public.app_create_intake(uuid,text,jsonb,jsonb,uuid[],integer,uuid,text,timestamptz),
   public.app_begin_payment(uuid,integer,text,integer,text,text),
-  public.app_apply_payment(text,uuid,text,integer,text,text,text,text),
+  public.app_apply_payment(text,uuid,text,integer,text,text,text,text,bigint),
   public.app_claim_messages(integer) from public, anon, authenticated;
 grant execute on function public.app_save_record(uuid,jsonb,uuid[],integer,uuid,jsonb),
   public.app_create_intake(uuid,text,jsonb,jsonb,uuid[],integer,uuid,text,timestamptz),
   public.app_begin_payment(uuid,integer,text,integer,text,text),
-  public.app_apply_payment(text,uuid,text,integer,text,text,text,text),
+  public.app_apply_payment(text,uuid,text,integer,text,text,text,text,bigint),
   public.app_claim_messages(integer) to service_role;

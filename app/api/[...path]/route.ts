@@ -7,7 +7,7 @@ import { handleLinq, processMessages, queueMessage, queueUpdate } from "@/lib/me
 import { paymentPurposes, type Profile } from "@/lib/model";
 import { exportRecords, fileDownload, importRecords, inviteTeam, processScheduledRecords, publishUpdates,
   recordDetails, shareRecord, teamDirectory, uploadFile } from "@/lib/operations";
-import { beginCheckout, completeDemoPayment, handleStripeWebhook, refundPayment } from "@/lib/payments";
+import { beginCheckout, completeDemoPayment, handleStripeWebhook, manageSubscription, refundPayment } from "@/lib/payments";
 import { assertOperator, defaultZone, listWorkspace, recordById, saveRecord, visibleRecord } from "@/lib/records";
 import { AppError, draftSchema, intakeSchema, parse, uuid } from "@/lib/validation";
 
@@ -144,6 +144,11 @@ async function handlePost(request:Request, path:string[]) {
   if (action === "payments/demo") {
     const body = parse(completeSchema,input);
     return appResponse(await completeDemoPayment(body,await permitCheckout(body)));
+  }
+  if (action === "payments/subscription") {
+    const body = parse(z.object({id:uuid.optional(),token:token.optional(),
+      command:z.enum(["portal","pause","resume","cancel"])}),input);
+    return appResponse(await manageSubscription(body,await permitCheckout(body)));
   }
   const profile = await actor();
   switch (action) {

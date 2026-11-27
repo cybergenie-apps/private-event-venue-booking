@@ -83,13 +83,14 @@ type PaymentEvent = {
   checkout: string | null;
   intent: string | null;
   subscription: string | null;
+  timestamp: number;
 };
 
 async function applyPaymentEvent(id: string, payload: PaymentEvent) {
   const db = admin();
   return must(await db.rpc("app_apply_payment",{
     p_event_id:id,p_payment:payload.payment,p_category:payload.category,p_amount:payload.amount,
-    p_currency:payload.currency,p_checkout:payload.checkout,p_intent:payload.intent,p_subscription:payload.subscription,
+    p_currency:payload.currency,p_checkout:payload.checkout,p_intent:payload.intent,p_subscription:payload.subscription,p_occurred_at:payload.timestamp,
   })) as string;
 }
 
@@ -103,7 +104,7 @@ export async function handleStripeWebhook(raw: string, signature: string) {
   }
   const db = admin();
   const empty: Omit<PaymentEvent,"payment"|"category"> = {
-    amount:0,currency:"usd",checkout:null,intent:null,subscription:null,
+    amount:0,currency:"usd",checkout:null,intent:null,subscription:null,timestamp:event.created ?? 0,
   };
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded" ||
     event.type === "checkout.session.expired") {
@@ -113,7 +114,7 @@ export async function handleStripeWebhook(raw: string, signature: string) {
     return applyPaymentEvent(event.id,{
       payment,category:event.type === "checkout.session.expired" ? "expired" : "paid",
       amount:session.amount_total ?? 0,currency:session.currency ?? "",checkout:session.id,
-      intent:identifier(session.payment_intent),subscription:identifier(session.subscription),
+      intent:identifier(session.payment_intent),subscription:identifier(session.subscription),timestamp:event.created ?? 0,
     });
   }
   if (event.type === "charge.refunded") {
@@ -127,7 +128,7 @@ export async function handleStripeWebhook(raw: string, signature: string) {
   if (event.type === "invoice.paid" || event.type === "invoice.payment_failed") {
     const invoice = event.data.object;
     const details = invoice.parent?.subscription_details;
-    if (!details || invoice.billing_reason === "subscription_create") return "ignored";
+    if (!details || invoice.billing_reason !== "subscription_cycle") return "ignored";
     const subscription = identifier(details.subscription);
     const payment = details.metadata?.payment_id;
     if (!payment || !subscription) return "ignored";
@@ -150,7 +151,7 @@ export async function completeDemoPayment(input: {payment:string;id?:string;toke
   const payment = first(must(await db.from("app_payments").select("*").eq("id",input.payment)
     .eq("record_id",row.id).maybeSingle()) as Charge|null);
   const raw = JSON.stringify({
-    id:"evt_demo_"+payment.id,type:"checkout.session.completed",
+    id:"evt_demo_"+payment.id,type:"checkout.session.completed",created:Math.floor(Date.now()/1000),
     data:{object:{id:"cs_test_"+payment.id,amount_total:payment.amount,currency:"usd",payment_status:"paid",
       payment_intent:"pi_test_"+payment.id,subscription:payment.period ? "sub_test_"+payment.id : null,
       metadata:{payment_id:payment.id}}},
@@ -185,4 +186,56 @@ export async function refundPayment(record: AppRecord,paymentId:string,requested
   must(await db.from("app_events").insert({record_id:record.id,actor_id:profile.id,type:"refund_requested",
     detail:{amount,provider_status:refund.status}}));
   return {status:"requested"};
+}
+
+
+export async function manageSubscription(
+  input:{id?:string;token?:string;command:"portal"|"pause"|"resume"|"cancel"},
+  profile?:Profile,
+) {
+  const row = await authorizedRecord(input.id,input.token,profile);
+  if (row.kind !== "pass") throw new AppError("Select a membership.");
+  if (input.command !== "portal") {
+    if (!profile) throw new AppError("Staff can manage this subscription.",403);
+    assertManager(profile);
+  }
+  const db = admin();
+  const charge = first(must(await db.from("app_payments").select("*").eq("record_id",row.id)
+    .not("provider_subscription","is",null).eq("status","paid")
+    .order("created_at",{ascending:false}).limit(1).maybeSingle()) as Charge|null);
+  const providerId = charge.provider_subscription!;
+  const mode = integrationsMode();
+  if (mode !== "live" && mode !== "demo") throw new AppError("Payments are disabled.",503);
+  const next = {pause:"paused",resume:"active",cancel:"ended",portal:row.status}[input.command];
+  if (input.command === "portal") {
+    if (mode === "demo") return {status:"demo",url:null};
+    const stripe = stripeClient();
+    const sub = await stripe.subscriptions.retrieve(providerId);
+    const customer = identifier(sub.customer);
+    if (!customer) throw new AppError("The subscription has no Stripe customer.",502);
+    const portal = await stripe.billingPortal.sessions.create({customer,
+      return_url:appOrigin() + (input.token ? "/portal/"+input.token : "/workspace?record="+row.id)});
+    return {status:"opened",url:portal.url};
+  }
+  if (row.status === "ended" || input.command === "pause" && row.status !== "active" ||
+    input.command === "resume" && row.status !== "paused") throw new AppError("This action is unavailable in the current status.",409);
+  if (mode === "live") {
+    const stripe = stripeClient();
+    if (input.command === "cancel") {
+      await stripe.subscriptions.cancel(providerId);
+    } else {
+      await stripe.subscriptions.update(providerId,{pause_collection:input.command === "pause" ? {behavior:"void"} : ""},{
+        idempotencyKey:"membership-"+charge.id+"-"+input.command+"-"+row.version,
+      });
+    }
+  }
+  const result = must(await db.from("app_records").update({status:next,version:row.version+1,
+    data:{...row.data,payment_status:next === "ended" ? "ended" : next === "paused" ? "paused" : "paid"},
+    updated_at:new Date().toISOString()}).eq("id",row.id).eq("version",row.version).select("id"));
+  if (!result?.length && input.command !== "cancel") {
+    throw new AppError("Stripe accepted the change. Refresh the membership before making another update.",409,"STALE");
+  }
+  must(await db.from("app_events").insert({record_id:row.id,actor_id:profile?.id ?? null,
+    type:"subscription_"+input.command,detail:{target:next,simulated:mode === "demo"}}));
+  return {status:next,url:null};
 }
