@@ -9,6 +9,34 @@ Self-hostable private-event sales, schedules, proposals, and event orders. Start
 - Share itemized proposals with taxes, fees, contracts, and customer acceptance. Record the typed name and time in the activity log. Collect a deposit or remaining balance through Stripe and print a banquet event order with linked work.
 - Track active inquiries, held dates, confirmed events, booked payments, and recurring work from the workspace and reports.
 
+## Workflow screenshots
+
+These screenshots show the app in the seeded demo with fictional records.
+
+### Staff overview
+
+Venue staff can see new inquiries, held dates, confirmed events, and upcoming work.
+
+![Venue staff dashboard with inquiries, tentative events, confirmed events, and upcoming tasks](screenshots/desktop-workspace.png)
+
+### Submit a private-event inquiry
+
+A guest submits a preferred date, estimated headcount, and occasion from their phone.
+
+![Mobile event request form with contact details, requested dates, and estimated guest count](screenshots/mobile-request.png)
+
+### Accept a proposal
+
+After reviewing the proposal, the guest accepts it from their link and can pay the deposit.
+
+![Guest portal showing the accepted private-dinner proposal and the option to pay a deposit](screenshots/accepted-proposal.png)
+
+### Prepare the banquet event order
+
+The confirmed event becomes a printable order for the team preparing the event.
+
+![Printable banquet event order for a confirmed private dinner with schedule and payment details](screenshots/banquet-event-order.png)
+
 ## Shared features
 
 - Private staff workspace, date and location controls, scoped access, responsive forms, and a printable view where an operational document is useful.
