@@ -16,7 +16,7 @@ const uniqueEmail = (prefix:string) => prefix+"-"+randomUUID().slice(0,8)+"@exam
 
 const testWithGuest = test.extend<{guest:Page}>({
   guest: async ({browser,baseURL},runWithGuest) => {
-    const page = await browser.newPage({baseURL});
+    const page = await browser.newPage({baseURL,viewport:{width:1360,height:940}});
     try { await runWithGuest(page); }
     finally { await page.close(); }
   },
@@ -137,6 +137,7 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
     const event = await save(page,"Create event");
     await guest.goto(await openLink(page));
     await accept(guest,"Accept proposal");
+    await guest.screenshot({path:"artifacts/accepted-proposal.png",animations:"disabled",fullPage:true});
     await pay(guest,/^Pay deposit/);
     await page.goto("/workspace?record="+event.id);
     await expect(dialog(page).getByLabel("Status",{exact:true})).toHaveValue("accepted");
@@ -147,6 +148,7 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
     await page.goto("/workspace/print?id="+event.id);
     await expect(page.getByRole("heading",{name:"Avery private dinner"})).toBeVisible();
     await expect(page.getByText(/Banquet event order/)).toBeVisible();
+    await page.screenshot({path:"artifacts/banquet-event-order.png",animations:"disabled",fullPage:true});
     return;
   }
   if (slug === "home-service-ops") {
