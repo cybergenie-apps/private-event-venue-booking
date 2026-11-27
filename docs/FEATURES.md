@@ -45,6 +45,12 @@ The confirmed event becomes a printable order for the team preparing the event.
 
 ![Printable banquet event order for a confirmed private dinner with schedule and payment details](screenshots/banquet-event-order.png)
 
+### Apply an event prep template
+
+The event team can apply a template and open each newly linked task.
+
+![Event tasks view with the Private dinner prep template and linked tasks with due dates](screenshots/event-prep-template.png)
+
 ## Shared features
 
 - Private staff workspace, date and location controls, scoped access, responsive forms, and a printable view where an operational document is useful.
