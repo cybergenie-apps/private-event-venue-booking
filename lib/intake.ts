@@ -58,7 +58,9 @@ export async function portalRecord(db: AdminClient, token: string) {
   const link = must(await db.from("app_portal_links").select("record_id").eq("token_hash",tokenHash(token))
     .gt("expires_at",new Date().toISOString()).maybeSingle()) as {record_id:string}|null;
   if (!link) throw new AppError("This link is missing or expired. Ask the business for a new link.",404,"NOT_FOUND");
-  return recordById(db,link.record_id);
+  const row = await recordById(db,link.record_id);
+  if (row.kind === "task") throw new AppError("This link is missing or expired.",404,"NOT_FOUND");
+  return row;
 }
 
 export async function createPortalLink(profile: Profile, id: string) {
@@ -66,7 +68,7 @@ export async function createPortalLink(profile: Profile, id: string) {
   const row = await recordById(db,id);
   assertReader(profile,row);
   if (profile.role === "vendor") throw new AppError("A manager can share a customer link.",403,"ACCESS");
-  if (entityFor(row.kind).section !== "operations") throw new AppError("Choose a workflow record to share.");
+  if (row.kind === "task" || entityFor(row.kind).section !== "operations") throw new AppError("Choose a workflow record to share.");
   const token = newToken();
   const expires = new Date(Date.now() + 30*86400000).toISOString();
   must(await db.from("app_portal_links").insert({token_hash:tokenHash(token),record_id:row.id,expires_at:expires}));

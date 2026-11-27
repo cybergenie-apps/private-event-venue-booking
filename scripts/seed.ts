@@ -62,6 +62,8 @@ const otherUser = await login(otherEmail,"Rowan Ellis","customer",other.id);
 const base = {customer:member.id,location:site.id};
 
 if (definition.slug === "venue-booking") {
+  await add("prepTemplate","task_template","Private dinner prep","active",{location:site.id,days_before:3,
+    tasks:"Confirm the final headcount\nShare setup instructions with the team"});
   const garden = await add("space","space","Garden Room","active",{location:site.id,capacity:1,guest_capacity:72,amount:"450"});
   const loft = await add("loft","space","The Loft","active",{location:site.id,capacity:1,guest_capacity:32});
   const menu = await add("menu","menu","Family-style supper","active",{amount:"68",

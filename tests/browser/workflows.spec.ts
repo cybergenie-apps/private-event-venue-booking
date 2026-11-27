@@ -281,6 +281,31 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
   throw new Error("Unknown application workflow");
 });
 
+test("venue prep templates create the event tasks once",async ({page}) => {
+  await signIn(page);
+  await chooseRow(page,"event","Harbor team dinner");
+  const eventEditor = dialog(page);
+  await eventEditor.getByRole("button",{name:"Event tasks",exact:true}).click();
+  await eventEditor.getByLabel("Task template").selectOption({label:"Private dinner prep"});
+  await eventEditor.getByRole("button",{name:"Apply template"}).click();
+  await expect(eventEditor.getByText("2 tasks added.",{exact:true})).toBeVisible();
+  await expect(eventEditor.getByRole("button",{name:/Confirm the final headcount/})).toBeVisible();
+  await expect(eventEditor.getByRole("button",{name:/Share setup instructions with the team/})).toBeVisible();
+  await page.screenshot({path:"artifacts/event-prep-template.png",animations:"disabled",fullPage:true});
+  await eventEditor.getByRole("button",{name:"Apply template"}).click();
+  await expect(eventEditor.getByText("This template was already applied.",{exact:true})).toBeVisible();
+  await expect(eventEditor.getByRole("button",{name:/Confirm the final headcount/})).toHaveCount(1);
+  const response = await page.request.get("/api/workspace");
+  const {records} = await response.json() as {records:AppRecord[]};
+  const event = records.find((row) => row.id === fixture.ids.primary)!;
+  const task = records.find((row) => row.title === "Confirm the final headcount")!;
+  expect(task.parent_id).toBe(event.id);
+  expect(task.customer_id).toBeNull();
+  const start = localInput(event.starts_at!,zone);
+  const due = new Date(Date.parse(start + ":00Z") - 3 * 86400000).toISOString().slice(0,16);
+  expect(localInput(task.starts_at!,zone)).toBe(due);
+});
+
 test("signed webhook boundary and local outbox reject unauthorized calls",async ({page}) => {
   const badPayment = await page.request.post("/api/webhooks/stripe",{data:{id:"fixture"}});
   expect(badPayment.status()).toBe(400);

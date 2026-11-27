@@ -9,6 +9,14 @@ Self-hostable private-event sales, schedules, proposals, and event orders. Start
 - Share itemized proposals with taxes, fees, contracts, and customer acceptance. Record the typed name and time in the activity log. Collect a deposit or remaining balance through Stripe and print a banquet event order with linked work.
 - Track active inquiries, held dates, confirmed events, booked payments, and recurring work from the workspace and reports.
 
+## Reusable event prep templates
+
+Open **Settings → Task templates** and enter up to 20 distinct tasks, one per line. Set how many days before the event they are due. Use separate templates for different deadlines, such as a week-before checklist and day-of setup.
+
+On an upcoming event with a start time, open **Event tasks**, choose the template, and apply it. The app creates linked staff tasks due at the event’s local start time on the chosen day. Each template can be applied once per event. If the event moves, update its existing task deadlines as needed.
+
+Leave the template location blank for use across venues by staff with access to all locations. For location-scoped staff, set the template to that venue.
+
 ## Workflow screenshots
 
 These screenshots show the app in the seeded demo with fictional records.
@@ -49,8 +57,10 @@ The confirmed event becomes a printable order for the team preparing the event.
 
 The browser test submits an inquiry, creates a proposal, accepts it in the guest portal, posts a signed test deposit, confirms the event, and opens the event order. The database suite verifies row access and concurrent booking and reconciliation behavior. Automated tests use local Auth and database services with synthetic records, a simulated Stripe Checkout, and a local delivery queue.
 
+The template test applies a checklist to a saved event, verifies its local due dates and private tasks, and retries without creating duplicates.
+
 ## Workflow references
 
-[Tripleseat event features](https://tripleseat.com/features/) · [Perfect Venue workflow](https://www.perfectvenue.com/about-us)
+[Tripleseat event features](https://tripleseat.com/features/) · [Perfect Venue workflow](https://www.perfectvenue.com/about-us) · [Tripleseat automatic tasks](https://support.tripleseat.com/hc/en-us/articles/1500008952582-How-Do-I-Create-an-Automatic-Task)
 
 The shared scope covers day-to-day first-party workflows. Vendor-operated marketplaces, live OTA and accounting sync, native mobile apps, payroll, and general-purpose website builders are separate products or integrations.

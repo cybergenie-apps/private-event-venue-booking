@@ -1,3 +1,4 @@
+import { applyTaskTemplate } from "@/lib/task-templates";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { admin, appOrigin, integrationsMode, must } from "@/lib/database";
@@ -152,6 +153,10 @@ async function handlePost(request:Request, path:string[]) {
   }
   const profile = await actor();
   switch (action) {
+    case "event-tasks/apply": {
+      const body = parse(z.object({event:uuid,template:uuid,version:z.number().int().positive()}),input);
+      return appResponse(await applyTaskTemplate(profile,body.event,body.template,body.version));
+    }
     case "record": {
       const body = parse(draftSchema,input);
       const previous = body.id ? await recordById(admin(),body.id) : undefined;

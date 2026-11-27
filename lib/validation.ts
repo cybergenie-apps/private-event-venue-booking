@@ -200,3 +200,14 @@ export function e164(input: string) {
     (input.trim().startsWith("+") && digits.length >= 8 && digits.length <= 15)) return "+" + digits;
   return "";
 }
+
+export function taskTitles(value: string) {
+  const titles = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!titles.length || titles.length > 20 || titles.some((title) => title.length > 180)) {
+    throw new AppError("Enter 1 to 20 task titles of at most 180 characters each.");
+  }
+  if (new Set(titles.map((title) => title.toLowerCase())).size !== titles.length) {
+    throw new AppError("Use a different title for each task.");
+  }
+  return titles;
+}

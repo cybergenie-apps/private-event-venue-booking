@@ -1,3 +1,4 @@
+import { taskTitles } from "../lib/validation";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { definition } from "../lib/definition";
@@ -63,4 +64,10 @@ test("phone numbers normalize country codes for transactional consent", () => {
   assert.equal(e164("(415) 555-0101"),"+14155550101");
   assert.equal(e164("+44 20 7946 0018"),"+442079460018");
   assert.equal(e164("not a phone"),"");
+});
+
+test("event task templates normalize and validate checklist titles", () => {
+  assert.deepEqual(taskTitles(" Final count \r\n\r\n Set the tables "), ["Final count","Set the tables"]);
+  assert.throws(() => taskTitles("Final count\nfinal count"), /different title/);
+  assert.throws(() => taskTitles("  "), /1 to 20/);
 });

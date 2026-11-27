@@ -55,6 +55,10 @@ export const definition: AppDefinition = {
     {key:"menu",label:"Menu",plural:"Menus",description:"Keep food, beverage, and service selections ready for proposals and event orders.",
       section:"configure",icon:"menu",states:["active","inactive","archived"],
       fields:[description,lines,price("amount","Per-person price"),note("dietary","Dietary and service notes")]},
+    {key:"task_template",label:"Task template",plural:"Task templates",description:"Reuse checklists for events with similar prep work.",
+      section:"configure",icon:"list",states:["active","inactive","archived"],
+      fields:[location,count("days_before","Days before event",7,0,365),
+        {...note("tasks","Task titles","One task per line, up to 20. Each task uses this template’s due date."),required:true}]},
     site("Venue","Venues"),
   ],
   intake:[

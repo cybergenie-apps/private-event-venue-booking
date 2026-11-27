@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { EventTasks } from "./event-tasks";
 import type { AppRecord, Charge, Conversion, Entity, EventRow, FileRow, MessageRow, PaymentPurpose, PortalView, Profile, RecordDraft } from "@/lib/model";
 import { allowedStates, isOperator, labelFor, numberValue, stringValue } from "@/lib/model";
 import { allowedPayments } from "@/lib/payment-rules";
@@ -139,7 +140,9 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     : entity.states;
   const related = id ? records.filter((row)=>row.parent_id===id || row.data.asset===id || row.data.plan===id ||
     row.data.preventive===id || record?.kind==="customer"&&row.customer_id===id).slice(0,25) : [];
-  const tabs = ["details",...(id ? ["activity"] : []),...(id && operator && entity.section==="operations" ? ["customer"] : [])];
+  const tabs = ["details", ...(id ? ["activity"] : []),
+    ...(id && operator && entity.section==="operations" && entity.key!=="task" ? ["customer"] : []),
+    ...(id && operator && entity.key==="event" ? ["event_tasks"] : [])];
 
   return <dialog className="record-dialog" ref={dialog} aria-labelledby="record-heading" onCancel={(event)=>{event.preventDefault();onClose();}}>
     <div className="drawer-header">
@@ -154,6 +157,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     <div className="drawer-content">
       {error ? <Failure>{error}</Failure>:null}
       {notice ? <p className="notice" role="status">{notice}</p>:null}
+      {tab==="event_tasks" && record ? <EventTasks event={record} records={records} zone={stringValue(record.data.timezone) || zone} onOpen={onOpen} reload={reload}/> : null}
       {tab==="details" ? <>
         {editable ? <form id="record-form" onSubmit={save}>
           <div className="form-grid">

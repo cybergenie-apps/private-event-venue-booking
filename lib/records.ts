@@ -3,7 +3,7 @@ import { definition as appDefinition } from "./definition";
 import { admin, first, must, type AdminClient } from "./database";
 import type { AppDefinition, AppRecord, Entity, FieldValue, Profile, RecordData, RecordDraft } from "./model";
 import { allowedStates, canView, closedStates, isOperator, numberValue, stringValue, valueArray } from "./model";
-import { AppError, assertZone, fieldToDraft, normalizeDraft, parse, totalAmount, uuid } from "./validation";
+import { AppError, assertZone, fieldToDraft, normalizeDraft, parse, taskTitles, totalAmount, uuid } from "./validation";
 
 export const definition: AppDefinition = appDefinition;
 const entities = new Map(definition.entities.map((entity) => [entity.key, entity]));
@@ -21,6 +21,7 @@ export async function recordById(db: AdminClient, id: string) {
 }
 
 export function assertReader(profile: Profile, record: AppRecord) {
+  if (profile.role === "customer" && record.kind === "task") throw new AppError("This record could not be found.",404,"NOT_FOUND");
   if (!canView(profile,record) && !(profile.role === "staff" && profile.location_id === record.id && record.kind === "location")) {
     throw new AppError("This record could not be found.",404,"NOT_FOUND");
   }
@@ -150,6 +151,7 @@ export async function prepareRecord(
   }
   const zone = await timezoneFor(db,entity,input,previous);
   const data = normalizeDraft(entity,input,zone,previous);
+  if (entity.key === "task_template") data.tasks = taskTitles(stringValue(data.tasks)).join("\n");
   if (entity.key === "coupon" && data.code) data.code = stringValue(data.code).trim().toUpperCase();
   const references = await referenceRecords(db,entity,data);
   const previousRefIds = new Set(Object.values(previous?.data ?? {}).flatMap((value) =>
@@ -167,7 +169,8 @@ export async function prepareRecord(
   const parent = parentId ? references.get(parentId) : undefined;
   const location = occurrence?.location_id ?? referenceId(data.location) ?? parent?.location_id ??
     (profileLocation || null);
-  const customer = referenceId(data.customer) ?? parent?.customer_id ?? (entity.key === "customer" ? null : previous?.customer_id ?? null);
+  const customer = entity.key === "task" ? null :
+    referenceId(data.customer) ?? parent?.customer_id ?? (entity.key === "customer" ? null : previous?.customer_id ?? null);
   if (profileLocation && location !== profileLocation && previous?.id !== profileLocation) {
     throw new AppError("Choose your assigned location.",403,"ACCESS");
   }
@@ -292,7 +295,7 @@ export async function listWorkspace(profile: Profile) {
   if (profile.role === "vendor") query = query.eq("assignee_id",profile.id);
   if (profile.role === "customer") {
     if (!profile.customer_id) return [];
-    query = query.or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
+    query = query.neq("kind","task").or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
   }
   if (profile.role === "staff" && profile.location_id) {
     query = query.or("location_id.eq." + profile.location_id + ",id.eq." + profile.location_id);
