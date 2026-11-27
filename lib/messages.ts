@@ -55,6 +55,26 @@ export async function queueUpdate(row:AppRecord,reason:string) {
   });
 }
 
+export async function queueMaintenanceAlert(row:AppRecord) {
+  if (row.kind !== "ticket" || !row.location_id || !["Emergency","Urgent"].includes(stringValue(row.data.priority))) return;
+  const db = admin();
+  const site = await recordById(db,row.location_id);
+  const timezone = stringValue(site.data.timezone) || "America/Los_Angeles";
+  const now = new Date();
+  const weekday = new Intl.DateTimeFormat("en-US",{timeZone:timezone,weekday:"short"}).format(now);
+  const hour = Number(new Intl.DateTimeFormat("en-US",{timeZone:timezone,hour:"numeric",hourCycle:"h23"}).format(now));
+  const outsideHours = ["Sat","Sun"].includes(weekday) || hour < 8 || hour >= 18;
+  const recipient = stringValue((outsideHours || row.data.priority === "Emergency")
+    ? site.data.after_hours_email || site.data.email : site.data.email);
+  if (!recipient) return;
+  must(await db.from("app_messages").upsert({
+    record_id:row.id,channel:"email",recipient,subject:row.data.priority + " maintenance request",
+    body:row.title + " at " + site.title + ". Open the maintenance workspace to review it: " +
+      appOrigin() + "/workspace?record=" + row.id,
+    dedup_key:"alert:"+row.id+":"+row.data.priority,
+  },{onConflict:"dedup_key",ignoreDuplicates:true}));
+}
+
 async function deliver(job:MessageRow) {
   const db = admin();
   if (job.channel === "sms") {

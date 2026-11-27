@@ -122,7 +122,7 @@ export function Reports({records,zone}:{records:AppRecord[];zone:string}) {
   const closed = operational.filter((row)=>["completed","complete","closed"].includes(row.status));
   const billable = operational.filter((row)=>row.data.billable).reduce((sum,row)=>sum+row.amount_cents,0);
   const completedHours = closed.length ? closed.reduce((sum,row) => sum +
-    Math.max(0,(Date.parse(row.updated_at) - Date.parse(row.created_at))/3600000),0)/closed.length : null;
+    Math.max(0,(Date.parse(stringValue(row.data.completed_at) || row.updated_at) - Date.parse(row.created_at))/3600000),0)/closed.length : null;
   const groups = app.entities.filter(({section})=>section==="operations").map((entity)=>({
     entity,rows:within.filter((row)=>row.kind===entity.key),
   }));

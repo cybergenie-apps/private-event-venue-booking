@@ -186,6 +186,17 @@ export async function prepareRecord(
     }
   }
 
+  if (entity.key === "ticket" && status === "approved" && previous?.status !== "approved") {
+    data.approved_at = new Date().toISOString();
+    data.approved_by = profile?.name ?? "Operator";
+    data.approved_amount_cents = numberValue(data.estimate);
+  }
+  if (entity.key === "ticket" && ["scheduled","in_progress","completed","closed"].includes(status) &&
+    numberValue(data.estimate) > 0 && numberValue(data.approved_amount_cents) < numberValue(data.estimate)) {
+    throw new AppError("Approve the estimate before scheduling or completing this work.",409,"APPROVAL");
+  }
+  if (previous?.status !== status && ["closed","completed","complete"].includes(status)) data.completed_at = new Date().toISOString();
+
   const start = occurrence?.starts_at ?? (stringValue(data.starts_at) || null);
   const end = occurrence?.ends_at ?? (stringValue(data.ends_at) || null);
   if (end) validScheduledTime(start,end);

@@ -1,7 +1,7 @@
 import type { AppDefinition } from "./model";
 import { adjustmentFields, amount, assignee, contact, count, customer, deposit, description, lines, location, note, price, ref, refs, select, site, startEnd, text, time, toggle } from "./fields";
 
-export const definition = {
+export const definition: AppDefinition = {
   slug:"venue-booking", title:"Venue Booking",
   headline:"Bring your next event to life.",
   summary:"Manage private events from the first inquiry through the final event order.",
@@ -65,4 +65,4 @@ export const definition = {
       fields:["starts_at","ends_at","guests","occasion","guest_notes"],copy:{amount:"amount",deposit:"deposit",location:"location",
         spaces:"space",contract:"contract"},catalogFields:["guest_capacity"],title:"Package booking"},
   ],
-} satisfies AppDefinition;
+};

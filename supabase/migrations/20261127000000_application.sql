@@ -211,7 +211,11 @@ begin
   end if;
   for res in select * from public.app_records where id = any(p_resources) loop
     cap := coalesce((res.data->>'capacity')::integer,1);
-    if res.id = rid or res.status in ('archived','closed','cancelled','inactive') then
+    if res.id = rid or res.status in ('archived','cancelled','inactive') or
+      (res.status = 'closed' and not exists (
+        select 1 from public.app_allocations where record_id = rid and resource_id = res.id
+          and starts_at = begin_at and ends_at = finish_at and quantity >= p_quantity
+      )) then
       raise exception 'SCHEDULE: % is unavailable.', res.title;
     end if;
     if p_quantity > cap or exists (

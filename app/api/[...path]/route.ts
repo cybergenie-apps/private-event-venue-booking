@@ -3,7 +3,7 @@ import { z } from "zod";
 import { admin, appOrigin, integrationsMode, must } from "@/lib/database";
 import { actor, appResponse, authClient, jsonBody, route, sameOrigin } from "@/lib/http";
 import { portalAction, portalRecord, portalView, publicCatalog, submitIntake } from "@/lib/intake";
-import { handleLinq, processMessages, queueMessage, queueUpdate } from "@/lib/messages";
+import { handleLinq, processMessages, queueMaintenanceAlert, queueMessage, queueUpdate } from "@/lib/messages";
 import { paymentPurposes, type Profile } from "@/lib/model";
 import { exportRecords, fileDownload, importRecords, inviteTeam, processScheduledRecords, publishUpdates,
   recordDetails, shareRecord, teamDirectory, uploadFile } from "@/lib/operations";
@@ -124,9 +124,9 @@ async function handlePost(request:Request, path:string[]) {
   if (action === "intake") {
     const data = parse(intakeSchema,input);
     const saved = await submitIntake(data);
-    await queueUpdate(await recordById(admin(),saved.id),"public-intake").catch(() => {
-      console.warn("Could not queue public confirmation");
-    });
+    const row = await recordById(admin(),saved.id);
+    const notices = await Promise.allSettled([queueUpdate(row,"public-intake"),queueMaintenanceAlert(row)]);
+    if (notices.some((result)=>result.status==="rejected")) console.warn("Could not queue a public intake notification");
     return appResponse(saved,201);
   }
   if (action === "portal") {

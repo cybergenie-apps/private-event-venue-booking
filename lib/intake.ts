@@ -123,7 +123,7 @@ export async function submitIntake(input: IntakeInput) {
   }
   if (mode.kind === "ticket" && offer?.location_id) {
     const property = await recordById(db,offer.location_id);
-    if (data.priority === "Emergency" && property.data.emergency_notes) {
+    if (data.priority === "Emergency" && (property.data.emergency_notes || property.data.after_hours_phone)) {
       data.public_update = stringValue(property.data.emergency_notes) + (property.data.after_hours_phone
         ? " Call " + stringValue(property.data.after_hours_phone) + "." : "");
     }
