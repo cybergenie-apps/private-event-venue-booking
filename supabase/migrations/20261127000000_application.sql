@@ -1111,3 +1111,58 @@ revoke all on function public.app_post_venue_receipt(uuid,uuid,uuid,timestamptz,
   public.app_reverse_venue_receipt(uuid,uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.app_post_venue_receipt(uuid,uuid,uuid,timestamptz,text,text,jsonb),
   public.app_reverse_venue_receipt(uuid,uuid,uuid,text) to service_role;
+
+create function public.app_repeat_venue_event(p_actor uuid,p_source uuid,p_version integer,p_copies jsonb)
+returns jsonb language plpgsql set search_path=public,pg_catalog as $$
+declare
+  original public.app_records;
+  entry jsonb;
+  draft jsonb;
+  day text;
+  outcomes jsonb := '[]'::jsonb;
+  failure text;
+begin
+  select * into original from public.app_records where id=p_source and kind='event' for update;
+  if original.id is null or not exists(
+    select 1 from public.app_profiles actor where actor.id=p_actor and actor.active and
+    (actor.role in ('owner','manager') or actor.role='staff' and (actor.location_id is null or actor.location_id=original.location_id))
+  ) then raise exception 'SCHEDULE: This event is unavailable.'; end if;
+  if original.version<>p_version then raise exception 'STALE: Reopen this event before creating copies.'; end if;
+  if original.status<>'confirmed' or original.starts_at is null or original.starts_at<=now()
+    or jsonb_array_length(p_copies) not between 1 and 12 then
+    raise exception 'SCHEDULE: Use a confirmed event and choose one to twelve future occurrences.';
+  end if;
+  for entry in select value from jsonb_array_elements(p_copies) loop
+    day:=entry->>'day';
+    draft:=entry->'row';
+    if entry ? 'issue' then
+      outcomes:=outcomes||jsonb_build_object('day',day,'state','unavailable','detail',entry->>'issue');
+      continue;
+    end if;
+    if (draft->>'kind') is distinct from 'event' or (draft->>'status') is distinct from 'confirmed'
+      or (draft->>'location_id')::uuid is distinct from original.location_id
+      or (draft->>'customer_id')::uuid is distinct from original.customer_id
+      or (draft->'data'->'spaces') is distinct from (original.data->'spaces')
+      or (draft->>'starts_at')::timestamptz<=original.starts_at then
+      raise exception 'SCHEDULE: Copies must use the original rooms and venue.';
+    end if;
+    if exists(select 1 from public.app_records where id=(draft->>'id')::uuid) then
+      outcomes:=outcomes||jsonb_build_object('day',day,'state','already_scheduled');
+      continue;
+    end if;
+    begin
+      perform public.app_save_record(p_actor,draft,
+        array(select value::uuid from jsonb_array_elements_text(entry->'resources')),
+        p_event=>jsonb_build_object('origin','weekly_room_repeat','source_id',p_source));
+      outcomes:=outcomes||jsonb_build_object('day',day,'state','created');
+    exception when raise_exception then
+      get stacked diagnostics failure=message_text;
+      if failure !~ '^(CAPACITY|SCHEDULE):' then raise; end if;
+      outcomes:=outcomes||jsonb_build_object('day',day,'state','conflict','detail',regexp_replace(failure,'^[A-Z_]+: *',''));
+    end;
+  end loop;
+  return outcomes;
+end;
+$$;
+revoke all on function public.app_repeat_venue_event(uuid,uuid,integer,jsonb) from public,anon,authenticated;
+grant execute on function public.app_repeat_venue_event(uuid,uuid,integer,jsonb) to service_role;

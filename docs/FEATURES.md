@@ -138,3 +138,15 @@ When you filter **Calendar** by a room, day, week, and month views include booki
 ### Allocated venue receipt
 
 ![The event team can allocate one receipt to multiple open invoices.](screenshots/venue-invoice-receipt.png)
+
+### Personal dashboard layout
+
+Open **Customize dashboard** on Overview to show, hide, or reorder summary cards and activity panels. The setting belongs to the signed-in profile in this browser. Use **Reset dashboard layout** to bring back the standard order.
+
+![Venue staff choose the order and visibility of their own dashboard cards.](screenshots/personal-dashboard.png)
+
+### Reserve rooms on future weeks
+
+Open an upcoming confirmed event and expand **Repeat event weekly**. Preview up to twelve future dates in the venue’s time zone. Each result reports whether the rooms were reserved, already copied, or unavailable. Retrying uses the same copy for each original event and date. Each new reservation has its own record and starts with its own financial and agreement workflow.
+
+![The weekly reservation preview reports a room conflict and an available week.](screenshots/weekly-room-bookings.png)

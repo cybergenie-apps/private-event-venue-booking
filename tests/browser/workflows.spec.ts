@@ -4,6 +4,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { definition } from "../../lib/definition";
 import type { AppRecord } from "../../lib/model";
 import { localInput } from "../../lib/validation";
+import { weeklyOccurrences } from "../../lib/weekly-occurrences";
 
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
   ids:Record<string,string>;vendor:string;ownerEmail:string;vendorEmail:string;guestEmail:string;
@@ -579,4 +580,63 @@ testWithGuest("the booking widget loads on an allowed origin and is blocked on a
   await guest.goto(unapproved+"/test-widget-host");
   await blocked;
   await expect(guest.frameLocator("iframe").getByRole("heading",{name:venue.title,exact:true})).toHaveCount(0);
+});
+
+test("venue staff can save a personal dashboard layout and reset it",async ({page})=>{
+  await signIn(page);
+  const layout=page.getByTestId("dashboard-layout");
+  const cards=page.getByTestId("dashboard-metrics").getByRole("button");
+  await expect(cards.first()).toContainText("New inquiries");
+  await layout.getByText("Customize dashboard",{exact:true}).click();
+  await layout.getByRole("button",{name:"Move Confirmed events earlier"}).click();
+  await layout.getByRole("button",{name:"Move Confirmed events earlier"}).click();
+  await layout.getByRole("checkbox",{name:"Tasks to do"}).uncheck();
+  await expect(cards.first()).toContainText("Confirmed events");
+  await expect(cards).toHaveCount(3);
+  await page.reload();
+  await expect(cards.first()).toContainText("Confirmed events");
+  await expect(cards).toHaveCount(3);
+  await layout.getByText("Customize dashboard",{exact:true}).click();
+  await page.screenshot({path:"artifacts/personal-dashboard.png",animations:"disabled",fullPage:true});
+  await layout.getByRole("button",{name:"Reset dashboard layout"}).click();
+  await expect(cards.first()).toContainText("New inquiries");
+  await expect(cards).toHaveCount(4);
+});
+
+testWithGuest("weekly room bookings skip conflicts and the same request can be retried",async ({page,guest})=>{
+  await signIn(page);
+  async function put(kind:string,title:string,status:string,data:Record<string,unknown>) {
+    const result=await page.request.post("/api/record",{data:{kind,title,status,data}});
+    expect(result.ok(),await result.text()).toBeTruthy();
+    return await result.json() as AppRecord;
+  }
+  const room=await put("space","Boardroom West","active",{location:fixture.ids.site,guest_capacity:30,capacity:1});
+  const details={location:fixture.ids.site,customer:fixture.ids.member,spaces:[room.id],guests:16};
+  const original=await put("event","Partner planning meeting","confirmed",{...details,starts_at:fixture.unusedAt,
+    ends_at:fixture.unusedEnd,amount:"950",contract:"Synthetic proposal terms"});
+  const [unavailable,available]=weeklyOccurrences(original.starts_at!,original.ends_at!,zone,2);
+  await put("event","Room already in use","confirmed",{...details,starts_at:unavailable.startsAt,ends_at:unavailable.endsAt});
+  const body={id:original.id,version:original.version,count:2};
+  expect((await guest.request.post("/api/venue/repeat",{data:body})).status()).toBe(401);
+  await page.goto("/workspace?record="+original.id);
+  await dialog(page).getByText("Repeat event weekly",{exact:true}).click();
+  await dialog(page).getByRole("spinbutton",{name:"Number of weekly room bookings"}).fill("2");
+  await dialog(page).getByRole("button",{name:"Reserve weekly rooms",exact:true}).click();
+  const results=dialog(page).getByRole("list",{name:"Weekly reservation results"});
+  await expect(results).toContainText("Room conflict");
+  await expect(results).toContainText("Reserved");
+  await results.scrollIntoViewIfNeeded();
+  await page.screenshot({path:"artifacts/weekly-room-bookings.png",animations:"disabled",fullPage:true});
+  const retried=await page.request.post("/api/venue/repeat",{data:body});
+  expect(retried.ok(),await retried.text()).toBeTruthy();
+  expect((await retried.json()).map((entry:{state:string})=>entry.state)).toEqual(["conflict","already_scheduled"]);
+  const {records}=await (await page.request.get("/api/workspace")).json() as {records:AppRecord[]};
+  const copies=records.filter(row=>row.id!==original.id&&row.title===original.title);
+  expect(copies).toHaveLength(1);
+  expect(copies[0].starts_at!.slice(0,19)).toBe(available.startsAt.slice(0,19));
+  expect(copies[0].amount_cents).toBe(0);
+  expect(copies[0].data.contract??"").toBe("");
+  const wouldDoubleBook=await page.request.post("/api/record",{data:{kind:"event",title:"Conflicting follow-up",status:"confirmed",
+    data:{...details,starts_at:available.startsAt,ends_at:available.endsAt}}});
+  expect(wouldDoubleBook.status()).toBe(409);
 });

@@ -9,27 +9,77 @@ import { displayDate, Failure, Glyph, messageOf, Money, requestJson, Status } fr
 const app:AppDefinition = definition;
 type RecordView = {records:AppRecord[];zone:string;onOpen:(record:AppRecord)=>void};
 
+const metricLabels = app.metrics.map(metric=>metric.label);
+const feedLabels = ["Upcoming schedule","Recently updated"];
+type Layout = {metrics:string[];feeds:string[];hidden:string[]};
+const defaultLayout:Layout = {metrics:metricLabels,feeds:feedLabels,hidden:[]};
+
+function dashboardLayout(key:string):Layout {
+  try {
+    const value=JSON.parse(localStorage.getItem(key)||"null") as Partial<Layout>|null;
+    const order=(candidate:unknown,expected:string[])=>Array.isArray(candidate) && candidate.length===expected.length &&
+      expected.every(label=>candidate.includes(label)) ? candidate as string[] : expected;
+    return {metrics:order(value?.metrics,metricLabels),feeds:order(value?.feeds,feedLabels),
+      hidden:Array.isArray(value?.hidden)?value.hidden.filter(item=>[...metricLabels,...feedLabels].includes(item)):[]};
+  } catch { return defaultLayout; }
+}
+
 export function Dashboard({records,zone,onOpen,onNavigate,onAdd,profile}:RecordView & {
   onNavigate:(screen:string)=>void;onAdd:()=>void;profile:Profile;
 }) {
+  const preference="venue-dashboard-layout-"+profile.id;
+  const [layout,setLayout]=useState(()=>dashboardLayout(preference));
   const now = new Date().toISOString();
   const scheduled = records.filter((row) => row.starts_at && row.starts_at >= now && !closedStates.has(row.status))
     .sort((a,b) => a.starts_at!.localeCompare(b.starts_at!)).slice(0,5);
   const active = records.filter((row) => app.focus.includes(row.kind) && !closedStates.has(row.status))
     .sort((a,b) => b.updated_at.localeCompare(a.updated_at)).slice(0,6);
+  function saveLayout(next:Layout) {
+    setLayout(next);
+    try {localStorage.setItem(preference,JSON.stringify(next));} catch {}
+  }
+  function move(group:"metrics"|"feeds",index:number,offset:number) {
+    const items=[...layout[group]];
+    const next=index+offset;
+    if(next<0||next>=items.length)return;
+    [items[index],items[next]]=[items[next],items[index]];
+    saveLayout({...layout,[group]:items});
+  }
+  function toggle(label:string,visible:boolean) {
+    const other=layout.hidden.filter(item=>item!==label);
+    saveLayout({...layout,hidden:visible?other:[...other,label]});
+  }
+  const showingMetrics=layout.metrics.filter(label=>!layout.hidden.includes(label));
+  const showingFeeds=layout.feeds.filter(label=>!layout.hidden.includes(label));
   return <>
     <div className="view-heading overview-title">
       <div><h1>Overview</h1><p>{app.workspaceIntro}</p></div>
       {isOperator(profile) ? <button className="button primary" onClick={onAdd}><Glyph name="plus"/> New {app.entities.find(({key}) => key === app.focus[0])!.label.toLowerCase()}</button>:null}
     </div>
-    <div className="stat-grid">
-      {app.metrics.map((metric) => <button type="button" key={metric.label} className="panel stat-card" onClick={() => onNavigate(metric.kind)}>
+    {isOperator(profile)?<details className="panel pad dashboard-settings" data-testid="dashboard-layout">
+      <summary>Customize dashboard</summary>
+      <p className="muted">Choose what to show and how to order it in this browser.</p>
+      <div className="overview-grid">{(["metrics","feeds"] as const).map(group=><fieldset key={group} className="dashboard-widgets">
+        <legend>{group==="metrics"?"Summary cards":"Activity panels"}</legend>
+        {layout[group].map((label,index)=><div key={label} className="actions">
+          <label className="toggle-line"><input type="checkbox" checked={!layout.hidden.includes(label)}
+            onChange={event=>toggle(label,event.target.checked)}/><span>{label}</span></label>
+          <button type="button" className="button subtle icon small" aria-label={"Move "+label+" earlier"}
+            disabled={index===0} onClick={()=>move(group,index,-1)}><Glyph name="left" size={14}/></button>
+          <button type="button" className="button subtle icon small" aria-label={"Move "+label+" later"}
+            disabled={index===layout[group].length-1} onClick={()=>move(group,index,1)}><Glyph name="right" size={14}/></button>
+        </div>)}
+      </fieldset>)}</div>
+      <button type="button" className="button subtle small" onClick={()=>saveLayout(defaultLayout)}>Reset dashboard layout</button>
+    </details>:null}
+    {showingMetrics.length?<div className="stat-grid" data-testid="dashboard-metrics">
+      {showingMetrics.map(label=>app.metrics.find(metric=>metric.label===label)!).map((metric) => <button type="button" key={metric.label} className="panel stat-card" onClick={() => onNavigate(metric.kind)}>
         <span className="stat-top"><span className="feature-icon"><Glyph name={metric.icon}/></span><Glyph name="chevron" size={16}/></span>
         <strong>{records.filter((row) => row.kind===metric.kind && metric.states.includes(row.status)).length}</strong><span>{metric.label}</span>
       </button>)}
-    </div>
-    <div className="overview-grid">
-      <section className="panel feed-panel">
+    </div>:null}
+    {showingFeeds.length?<div className="overview-grid" data-testid="dashboard-feeds">
+      {showingFeeds.map(label=>label==="Upcoming schedule"?<section key={label} className="panel feed-panel">
         <div className="panel-heading"><div><h2>Upcoming schedule</h2><p>Scheduled work at your locations.</p></div>
           <button className="button subtle small" onClick={() => onNavigate("calendar")}>View calendar <Glyph name="right" size={15}/></button></div>
         {scheduled.length ? <div className="feed-list">
@@ -39,8 +89,7 @@ export function Dashboard({records,zone,onOpen,onNavigate,onAdd,profile}:RecordV
             <Status value={row.status}/>
           </button>)}
         </div> : <p className="empty-inline">Nothing scheduled yet.</p>}
-      </section>
-      <section className="panel feed-panel">
+      </section>:<section key={label} className="panel feed-panel">
         <div className="panel-heading"><div><h2>Recently updated</h2><p>Open an item to pick up where you left off.</p></div></div>
         {active.length ? <div className="feed-list">
           {active.map((row) => <button type="button" key={row.id} className="feed-item" onClick={() => onOpen(row)}>
@@ -49,8 +98,8 @@ export function Dashboard({records,zone,onOpen,onNavigate,onAdd,profile}:RecordV
             <Status value={row.status}/>
           </button>)}
         </div>:<p className="empty-inline">Activity will appear here as you work.</p>}
-      </section>
-    </div>
+      </section>)}
+    </div>:null}
   </>;
 }
 

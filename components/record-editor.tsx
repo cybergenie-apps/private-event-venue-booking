@@ -5,6 +5,7 @@ import Link from "next/link";
 import { VenueBatchReceipts } from "./venue-batch-receipts";
 import { FloorPlanEditor } from "./venue-floorplan";
 import { EventTasks } from "./event-tasks";
+import { RepeatEvent } from "./repeat-event";
 import type { AppRecord, Charge, Conversion, Entity, EventRow, FileRow, MessageRow, PaymentPurpose, PortalView, Profile, RecordDraft } from "@/lib/model";
 import { allowedStates, isOperator, labelFor, numberValue, stringValue } from "@/lib/model";
 import { allowedPayments } from "@/lib/payment-rules";
@@ -33,6 +34,7 @@ import { EmbedSettings } from "./embed-settings";
 export function RecordEditor({entity,record,initial,records,people,profile,zone,mode,onClose,onSave,onConvert,onOpen,reload}:Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab,setTab] = useState("details");
+  const [openedAt] = useState(()=>Date.now());
   const [title,setTitle] = useState(record?.title ?? initial?.title ?? "");
   const [status,setStatus] = useState(record?.status ?? initial?.status ?? entity.states[0]);
   const [data,setData] = useState<Record<string,unknown>>(() => beginning(entity,record,initial));
@@ -208,6 +210,8 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
         {record?.kind==="event" && operator && record.starts_at && record.ends_at ?
           <a href={"/api/calendar/invite?id="+record.id} target="_blank" rel="noreferrer" className="button subtle">
             <Glyph name="calendar" size={16}/> Open calendar invite</a>:null}
+        {record?.kind==="event"&&operator&&record.status==="confirmed"&&record.starts_at&&record.ends_at&&Date.parse(record.starts_at)>openedAt?
+          <RepeatEvent event={record} zone={timeZone} reload={reload}/>:null}
         {record && entity.document && operator ? <Link className="button subtle" href={"/workspace/print?id="+id} target="_blank">
           <Glyph name="document" size={16}/> Open {entity.document.toLowerCase()}</Link>:null}
         {record && operator && entity.conversion?.some((item)=>item.when.includes(record.status)) ?

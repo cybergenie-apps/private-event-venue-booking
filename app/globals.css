@@ -204,6 +204,12 @@ button.stat-card:hover { border-color:color-mix(in srgb,var(--accent) 50%,white)
 .stat-top { display:flex;align-items:center;justify-content:space-between;gap:4px;color:var(--muted); }
 .stat-card .feature-icon { width:33px;height:33px; }
 .overview-grid { display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:16px;align-items:start; }
+.dashboard-settings { margin-bottom:16px; }
+.dashboard-settings > summary { cursor:pointer; font-weight:700; }
+.dashboard-widgets { border:0; margin:0; padding:0 0 12px; min-width:0; }
+.dashboard-widgets legend { padding:0; margin-bottom:4px; font-weight:700; }
+.dashboard-widgets .actions { display:flex; flex-wrap:nowrap; }
+.dashboard-widgets .toggle-line { flex:1; min-width:0; }
 .feed-list { display:grid;gap:0; }
 .feed-list.linked { border:1px solid var(--line);border-radius:10px;margin-top:7px; }
 .feed-item { appearance:none;background:none; display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:9px;align-items:center;
