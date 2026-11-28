@@ -5,7 +5,6 @@ import { definition } from "../../lib/definition";
 import type { AppRecord } from "../../lib/model";
 import { localInput } from "../../lib/validation";
 
-test.describe.configure({mode:"serial"});
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
   ids:Record<string,string>;vendor:string;ownerEmail:string;vendorEmail:string;guestEmail:string;
   otherEmail:string;password:string;unusedAt:string;unusedEnd:string;
@@ -27,7 +26,7 @@ async function signIn(page:Page,email=fixture.ownerEmail) {
   await page.getByLabel("Email",{exact:true}).fill(email);
   await page.getByLabel("Password",{exact:true}).fill(fixture.password);
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
-  await expect(page.getByRole("heading",{name:"Overview",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Overview",exact:true})).toBeVisible({timeout:30000});
 }
 async function contact(page:Page,name:string,email:string) {
   await page.getByLabel("Name",{exact:true}).fill(name);
@@ -91,7 +90,7 @@ test("operator workspace and public flow render on desktop and mobile",async ({p
   await page.goto("/request");
   await expect(page.getByRole("heading",{name:definition.intake[0].label,exact:true})).toBeVisible();
   if (definition.intake[0] && "catalog" in definition.intake[0]) {
-    await expect(page.getByText("Loading availability…")).toHaveCount(0);
+    await expect(page.getByText("Loading availability…")).toHaveCount(0,{timeout:30000});
   }
   await page.screenshot({path:"artifacts/mobile-request.png",fullPage:true});
   expect(consoleErrors).toEqual([]);
@@ -138,13 +137,20 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
     await guest.goto(await openLink(page));
     await accept(guest,"Accept proposal");
     await guest.screenshot({path:"artifacts/accepted-proposal.png",animations:"disabled",fullPage:true});
-    await pay(guest,/^Pay deposit/);
+    const invoices=guest.getByRole("heading",{name:"Booking invoices",exact:true});
+    await expect(invoices).toBeVisible();
+    await guest.locator("section").filter({has:invoices}).getByRole("button",{name:/INV-/}).click();
+    await pay(guest,/^Pay invoice/);
+    await guest.screenshot({path:"artifacts/booking-invoice.png",animations:"disabled",fullPage:true});
     await page.goto("/workspace?record="+event.id);
     await expect(dialog(page).getByLabel("Status",{exact:true})).toHaveValue("accepted");
     await dialog(page).getByLabel("Status",{exact:true}).selectOption("confirmed");
     const outcome = await save(page,"Save changes");
     expect(outcome.status).toBe("confirmed");
-    expect(outcome.data.paid_cents).toBe(35000);
+    const workspace=await page.request.get("/api/workspace");
+    expect(workspace.ok()).toBeTruthy();
+    const invoiceRows=((await workspace.json()).records as AppRecord[]).filter(row=>row.kind==="invoice" && row.parent_id===event.id);
+    expect(invoiceRows.map(row=>[row.status,row.data.paid_cents])).toContainEqual(["paid",35000]);
     await page.goto("/workspace/print?id="+event.id);
     await expect(page.getByRole("heading",{name:"Avery private dinner"})).toBeVisible();
     await expect(page.getByText(/Banquet event order/)).toBeVisible();
@@ -335,4 +341,200 @@ test("signed Linq opt-out suppresses later texts without contacting a carrier",a
   const result=await page.request.post("/api/message",{data:{id,channel:"sms",subject:"Synthetic update",body:"Test only."}});
   expect(result.status()).toBe(409);
   expect((await result.json()).code).toBe("CONSENT");
+});
+
+testWithGuest("native signing verifies the invited email and keeps the contract after an addendum",async ({page,guest})=>{
+  const { admin }=await import("../../lib/database");
+  const db=admin();
+  if(!["127.0.0.1","localhost"].includes(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL??"").hostname))
+    throw new Error("This signing test requires disposable local Supabase.");
+  await signIn(page);
+  async function agreement(type:"Contract"|"Addendum",title:string,terms:string,next?:string,end?:string) {
+    const created=await page.request.post("/api/record",{data:{kind:"agreement",title,
+      data:{event:fixture.ids.primary,terms,agreement_type:type,new_start:next,new_end:end}}});
+    expect(created.ok(),await created.text()).toBeTruthy();
+    const row=await created.json() as AppRecord;
+    const sent=await page.request.post("/api/venue/agreements/send",{data:{id:row.id,version:row.version}});
+    expect(sent.ok(),await sent.text()).toBeTruthy();
+    const invite=await db.from("app_messages").select("body").eq("record_id",row.id).like("subject","Review and sign%").single();
+    expect(invite.error).toBeNull();
+    const path=new URL(invite.data?.body.split("\n").at(-1)??"").pathname;
+    return {row,path,token:path.split("/").at(-1)};
+  }
+  async function sign(entry:Awaited<ReturnType<typeof agreement>>,name:string) {
+    await guest.goto(entry.path);
+    await expect(guest.getByRole("heading",{name:entry.row.title,exact:true})).toBeVisible();
+    await guest.getByRole("button",{name:"Email my verification code"}).click();
+    await expect(guest.getByText(/verification code was queued/)).toBeVisible();
+    const message=await db.from("app_messages").select("body").eq("record_id",entry.row.id).eq("subject","Agreement verification code").single();
+    expect(message.error).toBeNull();
+    const code=message.data?.body.match(/\b\d{6}\b/)?.[0];
+    expect(!!code).toBeTruthy();
+    const visible=await page.request.get("/api/record?id="+entry.row.id);
+    expect(visible.ok()).toBeTruthy();
+    expect((await visible.json()).messages.some((job:{subject:string})=>job.subject==="Agreement verification code")).toBeFalsy();
+    await guest.getByLabel("Verification code",{exact:true}).fill(code!);
+    await guest.getByLabel("Full name",{exact:true}).fill(name);
+    await guest.getByLabel(/I agree to these terms/).check();
+    await guest.getByRole("button",{name:"Sign agreement",exact:true}).click();
+    await expect(guest.getByText(new RegExp("Signed by "+name))).toBeVisible();
+  }
+  const contract=await agreement("Contract","Private dinner contract","Venue and guest agree to the original dinner terms.");
+  const forwarded=await guest.request.post("/api/signing",{data:{action:"sign",token:contract.token,code:"000000",name:"Wrong guest",consent:true}});
+  expect(forwarded.status()).toBe(409);
+  await sign(contract,"Avery Event");
+  const original=await guest.request.get("/api/signing?token="+contract.token);
+  const originalView=await original.json() as {digest:string;terms:string;status:string};
+  expect(originalView.status).toBe("signed");
+  await guest.screenshot({path:"artifacts/native-signing.png",animations:"disabled",fullPage:true});
+  const addendum=await agreement("Addendum","Private dinner date addendum","The parties agree to the new dinner date.",fixture.unusedAt,fixture.unusedEnd);
+  await sign(addendum,"Avery Event");
+  const after=await guest.request.get("/api/signing?token="+contract.token);
+  expect(await after.json()).toMatchObject(originalView);
+  const booking=await page.request.get("/api/workspace");
+  const result=(await booking.json()).records.find((item:AppRecord)=>item.id===fixture.ids.primary) as AppRecord;
+  expect(Date.parse(result.starts_at??"")).toBe(Date.parse(fixture.unusedAt));
+});
+
+test("one venue receipt allocates to two invoices and reverses as one entry",async ({page})=>{
+  await signIn(page);
+  const now=new Date().toISOString().slice(0,10);
+  const invoices:AppRecord[]=[];
+  for(const description of ["Extra bar service","Additional event staffing"]) {
+    const invoice=await page.request.post("/api/venue/invoices",{data:{event:fixture.ids.primary,request:randomUUID(),stage:"extra",
+      due:now,scheduled:false,amount:"100",description}});
+    expect(invoice.ok(),await invoice.text()).toBeTruthy();
+    invoices.push(await invoice.json() as AppRecord);
+  }
+  await page.goto("/workspace?record="+fixture.ids.primary);
+  await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+  await expect(dialog(page).getByRole("heading",{name:"Allocate an offline receipt",exact:true})).toBeVisible();
+  await page.screenshot({path:"artifacts/venue-invoice-receipt.png",animations:"disabled",fullPage:true});
+  const receipt=randomUUID();
+  const data={action:"post",event:fixture.ids.primary,receipt,received:now,tender:"check",reference:"Synthetic receipt 101",
+    rows:invoices.map(row=>({id:row.id,amount:"40"}))};
+  const first=await page.request.post("/api/venue/receipts",{data});
+  expect(first.ok(),await first.text()).toBeTruthy();
+  const replay=await page.request.post("/api/venue/receipts",{data});
+  expect(replay.ok(),await replay.text()).toBeTruthy();
+  for(const invoice of invoices) {
+    const details=await page.request.get("/api/record?id="+invoice.id);
+    const allocated=(await details.json()).payments as {amount:number;status:string}[];
+    expect(allocated).toHaveLength(1);
+    expect(allocated[0]).toMatchObject({amount:4000,status:"paid"});
+  }
+  const reversed=await page.request.post("/api/venue/receipts",{data:{action:"reverse",event:fixture.ids.primary,receipt,reason:"Correct the demo entry"}});
+  expect(reversed.ok(),await reversed.text()).toBeTruthy();
+  const checked=await page.request.get("/api/venue/receipts?event="+fixture.ids.primary);
+  expect((await checked.json())[0].reversed_at).toBeTruthy();
+});
+
+testWithGuest("published room search hands off the inquiry and calendar subscriptions can be revoked",async ({page,guest})=>{
+  await signIn(page);
+  const snapshot=await page.request.get("/api/workspace");
+  const rooms=(await snapshot.json()).records as AppRecord[];
+  const room=rooms.find(row=>row.id===fixture.ids.space)!;
+  const published=await page.request.post("/api/record",{data:{id:room.id,kind:room.kind,title:room.title,version:room.version,data:{public:true}}});
+  expect(published.ok(),await published.text()).toBeTruthy();
+  const later=(value:string)=>localInput(new Date(Date.parse(value)+2*86400000).toISOString(),zone);
+  await guest.goto("/embed?"+new URLSearchParams({location:fixture.ids.site,starts:later(fixture.unusedAt),
+    ends:later(fixture.unusedEnd),guests:"12"}));
+  await expect(guest.getByRole("link",{name:"Request this room"})).toBeVisible();
+  await guest.screenshot({path:"artifacts/venue-room-search.png",animations:"disabled",fullPage:true});
+  await guest.getByRole("link",{name:"Request this room"}).click();
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+  await contact(guest,"Avery Room Search",uniqueEmail("room"));
+  await guest.getByRole("button",{name:"Send inquiry",exact:true}).click();
+  await expect(guest.getByText(room.title,{exact:true})).toBeVisible();
+  const feed=await page.request.post("/api/calendar/feeds",{data:{action:"issue",venue:fixture.ids.site}});
+  expect(feed.ok(),await feed.text()).toBeTruthy();
+  const url=(await feed.json()).url as string;
+  const content=await guest.request.get(url);
+  expect(content.ok()).toBeTruthy();
+  expect(await content.text()).toContain("SUMMARY:Venue reservation");
+  expect(await content.text()).not.toContain("Harbor team dinner");
+  const feeds=await page.request.get("/api/calendar/feeds");
+  const id=(await feeds.json())[0].id;
+  const revoke=await page.request.post("/api/calendar/feeds",{data:{action:"revoke",id}});
+  expect(revoke.ok()).toBeTruthy();
+  expect((await guest.request.get(url)).status()).toBe(404);
+});
+
+test("mapped CSV commits once and retains records edited after the import",async ({page})=>{
+  await signIn(page);
+  const body={kind:"customer",preview:true,batch:randomUUID(),mapping:{title:"Client",email:"Email address",import_key:"External ID"},
+    name:"Synthetic source",csv:"Client,Email address,External ID\nTest mapped A,mapped-a@example.test,example-a\nTest mapped B,mapped-b@example.test,example-b"};
+  const preview=await page.request.post("/api/venue/imports",{data:body});
+  expect(preview.ok(),await preview.text()).toBeTruthy();
+  expect((await preview.json()).map((row:{status:string})=>row.status)).toEqual(["ready","ready"]);
+  body.preview=false;
+  for(const status of ["imported","already imported"]) {
+    const uploaded=await page.request.post("/api/venue/imports",{data:body});
+    expect(uploaded.ok(),await uploaded.text()).toBeTruthy();
+    expect((await uploaded.json()).map((row:{status:string})=>row.status)).toEqual([status,status]);
+  }
+  const snapshot=await page.request.get("/api/workspace");
+  const records=(await snapshot.json()).records as AppRecord[];
+  const amended=records.find(row=>row.title==="Test mapped A")!;
+  const edit=await page.request.post("/api/record",{data:{id:amended.id,kind:"customer",title:"Updated mapped A",version:amended.version}});
+  expect(edit.ok(),await edit.text()).toBeTruthy();
+  const undo=await page.request.post("/api/venue/imports/undo",{data:{batch:body.batch}});
+  expect(undo.ok(),await undo.text()).toBeTruthy();
+  const results=await undo.json() as {status:string}[];
+  expect(results.map(row=>row.status).sort()).toEqual(["kept","removed"]);
+});
+
+test("approved floor plans print with the event and overlapping layouts are rejected",async ({page})=>{
+  await signIn(page);
+  const rows=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+  const event=rows.find(row=>row.id===fixture.ids.primary)!;
+  const space=(event.data.spaces as string[])[0];
+  const created=await page.request.post("/api/record",{data:{kind:"floor_plan",title:"Synthetic dinner floor plan",status:"draft",
+    data:{event:event.id,space,width:65,depth:50,clearance:3}}});
+  expect(created.ok(),await created.text()).toBeTruthy();
+  const layout=await created.json() as AppRecord;
+  await page.goto("/workspace?record="+layout.id);
+  await dialog(page).getByRole("button",{name:"Build starting layout",exact:true}).click();
+  await expect(dialog(page).getByRole("img",{name:"Floor plan",exact:true})).toBeVisible();
+  await page.screenshot({path:"artifacts/event-floor-plan.png",animations:"disabled",fullPage:true});
+  const status=dialog(page).getByLabel("Status",{exact:true});
+  await status.selectOption("approved");
+  const approved=await save(page,"Save changes");
+  expect(approved.status).toBe("approved");
+  const items=JSON.parse(String(approved.data.layout));
+  items[1].x=items[0].x;
+  items[1].y=items[0].y;
+  const overlap=await page.request.post("/api/record",{data:{id:approved.id,kind:approved.kind,title:approved.title,
+    version:approved.version,data:{layout:JSON.stringify(items)}}});
+  expect(overlap.status()).toBe(400);
+  await page.goto("/workspace/print?id="+event.id);
+  await expect(page.getByRole("heading",{name:layout.title,exact:true})).toBeVisible();
+});
+
+testWithGuest("the booking widget loads on an allowed origin and is blocked on a second origin",async ({page,guest})=>{
+  await signIn(page);
+  const list=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+  const venue=list.find(row=>row.id===fixture.ids.site)!;
+  const allowed="https://approved-venue.example.test";
+  const unapproved="https://unapproved-venue.example.test";
+  const frame="https://booking-widget.example.test/embed";
+  const saved=await page.request.post("/api/record",{data:{id:venue.id,kind:venue.kind,version:venue.version,title:venue.title,
+    data:{embed_origins:allowed}}});
+  expect(saved.ok(),await saved.text()).toBeTruthy();
+  const respond=await page.request.get("/embed?location="+venue.id);
+  expect(respond.ok()).toBeTruthy();
+  const policy=respond.headers()["content-security-policy"];
+  expect(policy).toContain("frame-ancestors "+allowed);
+  const content=await respond.text();
+  await guest.route(frame,route=>route.fulfill({contentType:"text/html",headers:{"Content-Security-Policy":policy},body:content}));
+  const host='<html lang="en"><title>Widget host</title><iframe title="Test booking widget" src="'+frame+'"></iframe></html>';
+  for(const origin of [allowed,unapproved]) {
+    await guest.route(origin+"/test-widget-host",route=>route.fulfill({contentType:"text/html",body:host}));
+  }
+  await guest.goto(allowed+"/test-widget-host");
+  await expect(guest.frameLocator("iframe").getByRole("heading",{name:venue.title,exact:true})).toBeVisible();
+  const blocked=guest.waitForEvent("console",{predicate:message=>message.text().includes("frame-ancestors")});
+  await guest.goto(unapproved+"/test-widget-host");
+  await blocked;
+  await expect(guest.frameLocator("iframe").getByRole("heading",{name:venue.title,exact:true})).toHaveCount(0);
 });

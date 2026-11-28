@@ -1,4 +1,5 @@
 import type { Entity, Field } from "./model";
+import { defaultForecastWeights,forecastStages } from "./venue-forecast";
 
 export const text = (key: string, label: string, required = false, hint?: string): Field =>
   ({ key, label, type: "text", required, hint });
@@ -47,11 +48,16 @@ export function contact(label = "Customer", plural = "Customers"): Entity {
   };
 }
 
+const forecastFields:Field[]=forecastStages.map(stage=>({
+  key:"forecast_"+stage,label:stage[0].toUpperCase()+stage.slice(1)+" forecast probability",type:"percent",
+  default:defaultForecastWeights[stage],
+}));
+
 export function site(label = "Location", plural = "Locations"): Entity {
   return {
     key:"location", label, plural, description:"Manage locations, local time zones, and operating details.",
     section:"configure", icon:"location", states:["active","archived"],
-    fields:[text("timezone","Time zone",false,"Use an IANA name such as America/Los_Angeles."),note("address","Address"),description],
+    fields:[text("timezone","Time zone",false,"Use an IANA name such as America/Los_Angeles."),note("address","Address"),description,...forecastFields,note("embed_origins","Allowed widget website origins","One exact HTTPS origin per line. Example: https://example.com")],
   };
 }
 

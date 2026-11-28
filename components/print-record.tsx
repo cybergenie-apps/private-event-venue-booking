@@ -7,20 +7,26 @@ import type { AppDefinition, AppRecord, Profile } from "@/lib/model";
 import { isOperator, stringValue } from "@/lib/model";
 import { displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, Status } from "./ui";
 
+import { FloorDiagram } from "./venue-floorplan";
+import { floorItems } from "@/lib/floor-layout";
+import { runSheet } from "@/lib/run-sheet";
+
 const app:AppDefinition = definition;
 
 export function PrintRecord({id}:{id:string}) {
   const [rows,setRows] = useState<AppRecord[]>([]);
+  const [team,setTeam] = useState<Profile[]>([]);
   const [error,setError] = useState("");
   useEffect(() => {
     let current = true;
-    requestJson<{records:AppRecord[];profile:Profile}>("workspace").then(({records,profile}) => {
+    requestJson<{records:AppRecord[];profile:Profile;team:Profile[]}>("workspace").then(({records,profile,team}) => {
       if (!isOperator(profile)) throw new Error("Sign in as staff to view this document.");
       if (!records.some((row)=>row.id===id)) throw new Error("The document could not be found.");
-      if(current)setRows(records);
+      if(current){setRows(records);setTeam(team);}
     }).catch((error)=>{if(current)setError(messageOf(error));});
     return ()=>{current=false;};
   },[id]);
+  const people = new Map(team.map(person=>[person.id,person.name]));
   const record = rows.find((row)=>row.id===id);
   const entity = app.entities.find(({key})=>key===record?.kind);
   const items = lineItems(record?.data.line_items);
@@ -51,6 +57,19 @@ export function PrintRecord({id}:{id:string}) {
           <td>{Money(line.unit_cents)}</td><td>{Money(line.unit_cents*line.quantity)}</td></tr>)}</tbody></table>:null}
       {record.amount_cents ? <p className="print-total">Total <strong>{Money(record.amount_cents)}</strong></p>:null}
       {record.data.signed_name ? <p className="notice">Accepted by {stringValue(record.data.signed_name)} · {displayDate(stringValue(record.data.signed_at),zone)}</p>:null}
+      {record.kind==="event" && runSheet(rows,record.id).length ? <>
+        <h2>Run of show</h2>
+        <table><thead><tr><th>Time</th><th>Item</th><th>Department</th><th>Owner</th></tr></thead>
+          <tbody>{runSheet(rows,record.id).map(row=><tr key={row.item.id}>
+            <td>{displayDate(row.instant,row.zone||zone)}{row.needsReview?" · Review":""}</td>
+            <td>{row.item.title}{row.item.data.notes?" · "+String(row.item.data.notes):""}</td>
+            <td>{String(row.item.data.department ?? "—")}</td>
+            <td>{row.item.assignee_id ? people.get(row.item.assignee_id) ?? "Assigned staff" : "—"}</td>
+          </tr>)}</tbody></table>
+      </>:null}
+      {related.filter(row=>row.kind==="floor_plan"&&row.status==="approved").map(plan=><section className="panel-gap" key={plan.id}>
+        <h2>{plan.title}</h2><FloorDiagram items={floorItems(plan.data.layout)} room={{width:Number(plan.data.width),depth:Number(plan.data.depth)}}/>
+      </section>)}
       {related.length ? <><h2>{entity?.document==="Manifest" ? "Guest manifest" : entity?.document==="Roster" ? "Attendance roster" : "Linked work"}</h2>
         <table><thead><tr><th>Item</th><th>Customer or assignee</th><th>Status</th>
           {entity?.document==="Manifest"?<><th>Guests</th><th>Waiver</th></>:null}</tr></thead>

@@ -43,6 +43,13 @@ export function PublicPortal({token}:{token:string}) {
     } catch(error) { setError(messageOf(error)); }
     finally {setBusy(false);}
   }
+  async function openInvoice(id:string) {
+    setBusy(true);setError("");
+    try {
+      const link=await requestJson<{url:string}>("portal/invoice",{token,id});
+      window.location.assign(link.url);
+    } catch(error) {setError(messageOf(error));setBusy(false);}
+  }
   async function startPayment(purpose:PaymentPurpose) {
     setBusy(true);setError("");setNotice("");
     try {
@@ -112,6 +119,10 @@ export function PublicPortal({token}:{token:string}) {
         {record.signature ? <p className="notice">Accepted by {record.signature}.</p>:null}
         {record.status === "waitlisted" ? <p className="notice">You’re on the waitlist. The studio can move you into a spot when one opens.</p>:null}
       </article>
+      {record.invoices?.length ? <section className="panel pad panel-gap"><h2>Booking invoices</h2>
+        <div className="feed-list">{record.invoices.map(invoice=><button className="feed-item" type="button" key={invoice.id}
+          disabled={busy} onClick={()=>openInvoice(invoice.id)}><span><strong>{invoice.title}</strong>
+          <small>{Money(invoice.balance)} remaining</small></span><Status value={invoice.status}/></button>)}</div></section>:null}
       <div className="actions portal-actions">
         {record.canAccept ? <button className="button primary" onClick={() => {setCommand("accept");setFormText("");}}>{entity.guestAccept?.label}</button> : null}
         {record.canWaive ? <button className="button primary" onClick={() => {setCommand("waiver");setFormText("");}}>Sign waiver</button> : null}

@@ -63,6 +63,8 @@ export type MessageRow = {
   last_error: string | null;
   provider_id: string | null;
   attempts: number;
+  expected_hold?:string|null;
+  invoice_due?: string | null;
 };
 export type Charge = {
   id: string;
@@ -77,6 +79,8 @@ export type Charge = {
   provider_subscription: string | null;
   checkout_url: string | null;
   refunded: number;
+  tender?: "stripe"|"cash"|"check"|"bank"|"other";
+  reference?: string | null;
   created_at: string;
   paid_at: string | null;
 };
@@ -181,6 +185,7 @@ export type AppDefinition = {
 };
 
 export type PublicOffer = {
+  available?: number;
   id: string;
   title: string;
   starts_at: string | null;
@@ -191,6 +196,7 @@ export type PublicOffer = {
 };
 
 export type PortalView = {
+  invoices?: {id:string;title:string;balance:number;status:string}[];
   id: string;
   title: string;
   kind: string;

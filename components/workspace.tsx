@@ -10,11 +10,20 @@ import { closedStates, isOperator, labelFor, stringValue } from "@/lib/model";
 import { fieldToDraft } from "@/lib/validation";
 import { ApiError, displayDate, Failure, Glyph, messageOf, Money, requestJson, Status } from "./ui";
 import { RecordEditor } from "./record-editor";
-import { Calendar, Dashboard, Reports, Team } from "./workspace-views";
+import { Dashboard, Team } from "./workspace-views";
 
 const app:AppDefinition = definition;
 type WorkspaceData = {profile:Profile;records:AppRecord[];team:Profile[];zone:string;mode:"live"|"demo"|"disabled"};
 type Editing = {key:string;kind:string;record?:AppRecord;initial?:RecordDraft};
+
+import { ProductionBoard,VenueAvailability } from "./venue-operations";
+
+import { OperationsCalendar } from "./operations-calendar";
+
+import { WorkspaceSearch } from "./workspace-search";
+import { EquipmentStocktake } from "./equipment-stocktake";
+import { VenueImportPanel } from "./venue-import-panel";
+import { VenueFeeds, VenueReports } from "./venue-reports";
 
 export function Workspace() {
   const router = useRouter();
@@ -100,7 +109,7 @@ export function Workspace() {
     return !query || [row.title,row.status,records.find(({id}) => id === row.customer_id)?.title,
       records.find(({id}) => id === row.location_id)?.title].some((value) => value?.toLowerCase().includes(query));
   });
-  const screenName = entity?.plural ?? ({overview:"Overview",calendar:"Calendar",reports:"Reports",team:"Team access"}[screen] || app.title);
+  const screenName = entity?.plural ?? ({overview:"Overview",availability:"Find a space",production:"Production board",search:"Search workspace",calendar:"Calendar",reports:"Reports",team:"Team access"}[screen] || app.title);
   const editorEntity = editing && app.entities.find(({key}) => key === editing.kind);
   const sections = [
     {id:"operations",label:"Operations"},
@@ -119,6 +128,12 @@ export function Workspace() {
         <div className="nav-group">
           <button className={screen==="overview"?"selected":""} aria-current={screen==="overview"?"page":undefined}
             onClick={() => navigate("overview")}><Glyph name="overview"/><span>Overview</span></button>
+          {operator ? <>
+            <button type="button" className={screen==="availability"?"selected":""} onClick={()=>navigate("availability")}><Glyph name="search"/><span>Find a space</span></button>
+            <button type="button" className={screen==="production"?"selected":""} onClick={()=>navigate("production")}><Glyph name="clock"/><span>Production board</span></button>
+          </>:null}
+          {operator?<button type="button" className={screen==="search"?"selected":""} onClick={()=>navigate("search")}>
+            <Glyph name="search"/><span>Search workspace</span></button>:null}
           <button className={screen==="calendar"?"selected":""} aria-current={screen==="calendar"?"page":undefined}
             onClick={() => navigate("calendar")}><Glyph name="calendar"/><span>Calendar</span></button>
         </div>
@@ -160,8 +175,11 @@ export function Workspace() {
           <button className="icon plain" aria-label="Dismiss status" onClick={() => setUpdate("")}><Glyph name="close" size={14}/></button></div>:null}
         {screen==="overview" ? <Dashboard profile={profile} records={records} zone={zone} onOpen={open} onNavigate={navigate}
           onAdd={() => begin(app.focus[0])}/>:null}
-        {screen==="calendar" ? <Calendar records={records} zone={zone} onOpen={open}/>:null}
-        {screen==="reports" && operator ? <Reports records={records} zone={zone}/>:null}
+        {screen==="availability" && operator ? <VenueAvailability records={records} onChoose={begin}/>:null}
+        {screen==="production" && operator ? <ProductionBoard records={records} zone={zone} onOpen={open}/>:null}
+        {screen==="search" && operator?<WorkspaceSearch onOpen={open}/>:null}
+        {screen==="calendar" ? <><OperationsCalendar records={records} zone={zone} onOpen={open} mode="venue"/>{operator?<VenueFeeds records={records}/>:null}</>:null}
+        {screen==="reports" && operator ? <VenueReports records={records} onOpen={open}/>:null}
         {screen==="team" && operator ? <Team team={team} records={records} profile={profile} mode={mode} refresh={refresh}/>:null}
         {entity ? <>
           <div className="view-heading">
@@ -169,6 +187,7 @@ export function Workspace() {
             {operator ? <button className="button primary" type="button" onClick={() => begin(entity.key)}>
               <Glyph name="plus"/> New {entity.label.toLowerCase()}</button> : null}
           </div>
+          {entity.key==="equipment"&&operator?<EquipmentStocktake records={records} onOpen={open} zone={zone}/>:null}
           <RecordsTable key={entity.key} entity={entity} records={records} filtered={filtered} search={search} filter={filter}
             zone={zone} operator={operator} older={showOlder} limit={limit} onSearch={setSearch} onFilter={setFilter}
             onOlder={setShowOlder} onLimit={() => setLimit((value) => value+35)} onOpen={open} reload={refresh}/>
@@ -186,22 +205,10 @@ type TableProps = {
   onSearch:(value:string)=>void;onFilter:(value:string)=>void;onOlder:(value:boolean)=>void;onLimit:()=>void;
   onOpen:(record:AppRecord)=>void;reload:()=>Promise<unknown>;
 };
-type ImportResult = {row:number;title:string;status:string;detail?:string};
+
 
 function RecordsTable({entity,records,filtered,search,filter,zone,operator,older,limit,onSearch,onFilter,onOlder,onLimit,onOpen,reload}:TableProps) {
   const [importOpen,setImportOpen] = useState(false);
-  const [file,setFile] = useState("");
-  const [importResult,setImportResult] = useState<ImportResult[]>([]);
-  const [error,setError] = useState("");
-  const [busy,setBusy] = useState(false);
-  async function importCsv(preview:boolean) {
-    setBusy(true);setError("");
-    try {
-      setImportResult(await requestJson<ImportResult[]>("import",{kind:entity.key,csv:file,preview}));
-      if(!preview) await reload();
-    } catch(error) {setError(messageOf(error));}
-    finally {setBusy(false);}
-  }
   const hasSchedule = entity.fields.some((field) => field.key === "starts_at") || !!entity.reserve?.occurrence;
   const hasMoney = entity.fields.some((field) => field.key === "amount") || !!entity.payments;
   return <div className="panel records-panel">
@@ -214,23 +221,11 @@ function RecordsTable({entity,records,filtered,search,filter,zone,operator,older
       </select>
       <label className="toggle-line toolbar-toggle"><input type="checkbox" checked={older} onChange={(event) => onOlder(event.target.checked)}/><span>Archived</span></label>
       {operator ? <div className="table-actions">
-        <button className="button subtle small" onClick={() => {setImportOpen(!importOpen);setError("");setImportResult([]);setFile("");}}>Import CSV</button>
+        <button className="button subtle small" onClick={()=>setImportOpen(!importOpen)}>Import CSV</button>
         <a className="button subtle small" href={"/api/export?kind="+entity.key}><Glyph name="download" size={16}/> Export</a>
       </div>:null}
     </div>
-    {importOpen ? <div className="import-panel">
-      <h2>Import {entity.plural.toLowerCase()}</h2><p>Use the exported columns as a template. Review rows before importing.</p>
-      <input aria-label="CSV file" type="file" accept=".csv,text/csv" onChange={async (event) => {
-        const upload=event.target.files?.[0]; if(upload){setFile(await upload.text());setImportResult([]);}
-      }}/>
-      {error ? <Failure>{error}</Failure>:null}
-      <div className="actions">
-        <button className="button subtle" onClick={() => importCsv(true)} disabled={!file||busy}>Preview rows</button>
-        <button className="button primary" onClick={() => importCsv(false)} disabled={busy||!importResult.some(({status}) => status==="ready")}>Import valid rows</button>
-      </div>
-      {importResult.length ? <ul className="import-results">{importResult.map((row) => <li key={row.row}>{row.row}. {row.title} · {row.status}
-        {row.detail ? " · "+row.detail:""}</li>)}</ul>:null}
-    </div>:null}
+    {importOpen?<VenueImportPanel entity={entity} reload={reload}/>:null}
     {filtered.length ? <div className="table-scroll"><table>
       <thead><tr><th scope="col">{entity.label}</th><th scope="col">Status</th>
         {hasSchedule ? <th scope="col">Scheduled</th>:null}

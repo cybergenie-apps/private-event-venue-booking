@@ -1,6 +1,13 @@
+import { postVenueBatchReceipt,venueBatchReceipts } from "@/lib/venue-batch-receipts";
+import { importMapped,undoVenueImport,venueImportSettings } from "@/lib/venue-imports";
 import { applyTaskTemplate } from "@/lib/task-templates";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { sendVenueAgreement,venueSigningAction,viewVenueAgreement } from "@/lib/venue-signing";
+import { editVenueFeed,listVenueFeeds,readVenueFeed,venueCalendarInvite } from "@/lib/venue-feeds";
+import { findVenueSpaces } from "@/lib/venue-availability";
+import { issueVenueInvoice,venueInvoiceLink } from "@/lib/venue-invoices";
+import { offlinePayment, reverseOfflinePayment } from "@/lib/offline-payments";
 import { admin, appOrigin, integrationsMode, must } from "@/lib/database";
 import { actor, appResponse, authClient, jsonBody, route, sameOrigin } from "@/lib/http";
 import { portalAction, portalRecord, portalView, publicCatalog, submitIntake } from "@/lib/intake";
@@ -33,8 +40,14 @@ async function handleGet(request:Request, path:string[]) {
       const [records,team] = await Promise.all([listWorkspace(profile),teamDirectory(profile)]);
       return appResponse({profile,records,team,zone:defaultZone,mode:integrationsMode()});
     }
+    case "calendar/feed": return readVenueFeed(url.searchParams.get("key"));
+    case "calendar/invite": return venueCalendarInvite(await actor(),url.searchParams.get("id"));
+    case "calendar/feeds": return appResponse(await listVenueFeeds(await actor()));
+    case "venue/imports": return appResponse(await venueImportSettings(await actor(),parse(z.string().min(2).max(40),url.searchParams.get("kind"))));
+    case "venue/receipts": return appResponse(await venueBatchReceipts(await actor(),parse(uuid,url.searchParams.get("event"))));
     case "public":
       return appResponse(await publicCatalog());
+    case "signing": return appResponse(await viewVenueAgreement(url.searchParams.get("token")));
     case "portal": {
       const db = admin();
       return appResponse(await portalView(db,await portalRecord(db,readToken(url))));
@@ -146,6 +159,11 @@ async function handlePost(request:Request, path:string[]) {
     const body = parse(completeSchema,input);
     return appResponse(await completeDemoPayment(body,await permitCheckout(body)));
   }
+  if (action==="signing") return appResponse(await venueSigningAction(input));
+  if (action==="portal/invoice") {
+    const body=parse(z.object({token,id:uuid}),input);
+    return appResponse(await venueInvoiceLink(body.token,body.id));
+  }
   if (action === "payments/subscription") {
     const body = parse(z.object({id:uuid.optional(),token:token.optional(),
       command:z.enum(["portal","pause","resume","cancel"])}),input);
@@ -153,6 +171,11 @@ async function handlePost(request:Request, path:string[]) {
   }
   const profile = await actor();
   switch (action) {
+    case "venue/agreements/send": return appResponse(await sendVenueAgreement(profile,input));
+    case "calendar/feeds": return appResponse(await editVenueFeed(profile,input));
+    case "venue/availability": return appResponse(await findVenueSpaces(profile,input));
+    case "venue/receipts": return appResponse(await postVenueBatchReceipt(profile,input));
+    case "venue/invoices": return appResponse(await issueVenueInvoice(input,profile),201);
     case "event-tasks/apply": {
       const body = parse(z.object({event:uuid,template:uuid,version:z.number().int().positive()}),input);
       return appResponse(await applyTaskTemplate(profile,body.event,body.template,body.version));
@@ -179,10 +202,21 @@ async function handlePost(request:Request, path:string[]) {
         role:z.enum(["manager","staff","vendor","customer"]),location:uuid.optional(),customer:uuid.optional()}),input);
       return appResponse(await inviteTeam(profile,body),201);
     }
+    case "venue/imports": return appResponse(await importMapped(profile,input));
+    case "venue/imports/undo": return appResponse(await undoVenueImport(profile,parse(z.object({batch:uuid}),input).batch));
     case "import": {
       const body = parse(z.object({kind:z.string(),csv:z.string().max(60000),preview:z.boolean()}),input);
       return appResponse(await importRecords(body.kind,body.csv,body.preview,profile));
     }
+    case "search": {
+      assertOperator(profile);
+      const body=parse(z.object({query:z.string().trim().min(2).max(100)}),input);
+      return appResponse(must(await admin().rpc("app_operator_search",{
+        p_actor:profile.id,p_term:body.query,p_kinds:["customer", "inquiry", "event", "space", "invoice", "agreement", "equipment"],
+      })));
+    }
+    case "payments/offline": return appResponse(await offlinePayment(input,profile),201);
+    case "payments/offline/reverse": return appResponse(await reverseOfflinePayment(input,profile));
     case "payments/refund": {
       const body = parse(z.object({id:uuid,payment:uuid,amount:z.number().int().positive().optional()}),input);
       return appResponse(await refundPayment(await recordById(admin(),body.id),body.payment,body.amount,profile));

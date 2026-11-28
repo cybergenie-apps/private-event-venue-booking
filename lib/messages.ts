@@ -9,7 +9,7 @@ import { AppError, e164, parse } from "./validation";
 
 export async function queueMessage(
   row: AppRecord,
-  input: {channel:"email"|"sms";subject:string;body:string;due?:string;link?:boolean;dedup?:string},
+  input: {channel:"email"|"sms";subject:string;body:string;due?:string;link?:boolean;dedup?:string;invoiceDue?:string;expectedHold?:string},
   profile?:Profile,
 ) {
   if (profile) {
@@ -37,7 +37,7 @@ export async function queueMessage(
   }
   if (input.channel === "sms") body += "\nReply STOP to opt out.";
   const fields = {record_id:row.id,channel:input.channel,recipient,subject:input.subject,body:body.slice(0,4000),
-    due_at:input.due ?? new Date().toISOString(),dedup_key:input.dedup ?? null};
+    due_at:input.due ?? new Date().toISOString(),dedup_key:input.dedup ?? null,invoice_due:input.invoiceDue ?? null,expected_hold:input.expectedHold??null};
   if (input.dedup) must(await db.from("app_messages").upsert(fields,{onConflict:"dedup_key",ignoreDuplicates:true}));
   else must(await db.from("app_messages").insert(fields));
   return {status:"queued"};
@@ -77,6 +77,20 @@ export async function queueMaintenanceAlert(row:AppRecord) {
 
 async function deliver(job:MessageRow) {
   const db = admin();
+  if(job.expected_hold) {
+    const hold=await recordById(db,job.record_id);
+    if(hold.status!=="held"||!hold.hold_until||Date.parse(hold.hold_until)!==Date.parse(job.expected_hold)||
+      Date.parse(hold.hold_until)<=Date.now()||!hold.customer_id) return {status:"suppressed",id:null};
+    const person=await recordById(db,hold.customer_id);
+    if(person.data.email!==job.recipient) return {status:"suppressed",id:null};
+  }
+  if (job.invoice_due) {
+    const invoice=await recordById(db,job.record_id);
+    const contact=invoice.customer_id ? await recordById(db,invoice.customer_id):null;
+    if (!["open","overdue"].includes(invoice.status) || invoice.data.due_on!==job.invoice_due ||
+      invoice.data.send_reminders!==true || Number(invoice.data.paid_cents ?? 0)>=invoice.amount_cents ||
+      contact?.data.email!==job.recipient) return {status:"suppressed",id:null};
+  }
   if (job.channel === "sms") {
     const blocked = must(await db.from("app_sms_opt_out").select("phone").eq("phone",job.recipient).maybeSingle());
     const record = await recordById(db,job.record_id);

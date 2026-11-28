@@ -147,7 +147,7 @@ function inputForField(field: Field, value: unknown, zone: string) {
       return numeric;
     }
   }
-  const str = parse(z.string().trim().max(field.type === "textarea" ? 6000 : 300),value);
+  const str = parse(z.string().trim().max(field.key==="layout"?18000:field.type === "textarea" ? 6000 : 300),value);
   if (field.type === "datetime") return toInstant(str,zone);
   if (field.type === "date") return validDate(str,field.label);
   if (field.type === "email") return parse(z.email("Enter a valid email."),str.toLowerCase());

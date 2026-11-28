@@ -97,6 +97,13 @@ export async function submitIntake(input: IntakeInput) {
     }
   }
 
+  if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
+    if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
+    const room=await recordById(db,data.requested_spaces[0]);
+    if(room.kind!=="space"||room.status!=="active"||room.data.public!==true||!room.location_id)
+      throw new AppError("This room is no longer published.",409);
+    data.location=room.location_id;
+  }else if(mode.kind==="inquiry") delete data.location;
   if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
     throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");
   }
@@ -192,7 +199,12 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   }
   data.timezone = row.data.timezone ?? null;
   data.payment_status = row.data.payment_status ?? null;
+  const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
+    .select("id,title,status,amount_cents,data").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
+    .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
   return {
+    invoices:invoices.map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
+      balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
     id:row.id,kind:row.kind,title:row.title,status:expired ? "expired" : row.status,amount_cents:row.amount_cents,
     paid_cents:numberValue(row.data.paid_cents),hold_until:row.hold_until,starts_at:row.starts_at,ends_at:row.ends_at,data,
     signature:stringValue(row.data.signed_name) || undefined,

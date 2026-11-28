@@ -35,9 +35,9 @@ A guest submits a preferred date, estimated headcount, and occasion from their p
 
 ### Accept a proposal
 
-After reviewing the proposal, the guest accepts it from their link and can pay the deposit.
+After reviewing the proposal, the guest accepts it from their link and opens the booking invoice to pay the deposit.
 
-![Guest portal showing the accepted private-dinner proposal and the option to pay a deposit](screenshots/accepted-proposal.png)
+![Guest portal showing the accepted private-dinner proposal and the link to its booking invoices](screenshots/accepted-proposal.png)
 
 ### Prepare the banquet event order
 
@@ -61,12 +61,74 @@ The event team can apply a template and open each newly linked task.
 
 ## How to verify
 
-The browser test submits an inquiry, creates a proposal, accepts it in the guest portal, posts a signed test deposit, confirms the event, and opens the event order. The database suite verifies row access and concurrent booking and reconciliation behavior. Automated tests use local Auth and database services with synthetic records, a simulated Stripe Checkout, and a local delivery queue.
+Run `npm run check` for lint, types, unit tests and a production build. With a fresh local Supabase database and demo seed, run `npm run test:db` and `npm run test:e2e`. See [deployment and local setup](DEPLOY.md) for the required environment. The suites use fictional records and simulated providers.
 
-The template test applies a checklist to a saved event, verifies its local due dates and private tasks, and retries without creating duplicates.
+The browser suite exercises inquiries and invoices, native signing with a verified email and a date addendum, allocation and reversal of one receipt across two invoices, mapped CSV undo, widget framing, calendar revocation and floor-plan approval.
 
 ## Workflow references
 
 [Tripleseat event features](https://tripleseat.com/features/) · [Perfect Venue workflow](https://www.perfectvenue.com/about-us) · [Tripleseat automatic tasks](https://support.tripleseat.com/hc/en-us/articles/1500008952582-How-Do-I-Create-an-Automatic-Task)
 
 The shared scope covers day-to-day first-party workflows. Vendor-operated marketplaces, live OTA and accounting sync, native mobile apps, payroll, and general-purpose website builders are separate products or integrations.
+
+## Availability, invoices and production
+
+Use **Find a space** to check a venue, time window and guest count. Select an available room to start a held event. The save still checks the booking against the current room allocations.
+
+An accepted event with a deposit creates its deposit invoice. Open **Customer tools** on an event to issue a final balance or an approved extra. Guests can open published invoices from the event link. Record offline receipts or collect the remaining balance through Stripe. On an invoice, enable reminders and enter the days past due when reminders are sent. Scheduled invoices open on their due date.
+
+Create **Run sheet** items for setup, arrivals and service. Set each item relative to the event start or at a fixed time, and assign a department and owner. **Production board** shows scheduled items for the next two weeks.
+
+## Website booking widget
+
+Edit a location and list the HTTPS website origins allowed to frame its booking widget. Copy the embed snippet from that record. The widget shows published options from the location and links to the app to finish booking. Capacity and price are checked again during booking.
+
+## Sign an agreement or addendum
+
+Create an **Agreement** linked to an event and enter the exact terms to be signed. Optionally enter a separate venue countersigner. Select **Email signing invitations**. Signers open their individual link, request a one-time code sent to the invited address, and accept the displayed terms using their name.
+
+A signed version keeps its terms and document reference and can be printed or saved as PDF. Use an addendum for changes. Once all signers accept, proposed schedule changes are saved through the space capacity check. Conflicts are flagged for review.
+
+## Tentative holds, installments and equipment
+
+Use **Tentative** to queue an event without blocking a room. Scheduled processing offers the earliest eligible room hold when capacity opens and emails the contact. Define combined rooms by selecting their physical sections. Set room hours, duration limits, lead time, blackout dates and setup or teardown buffers in **Spaces**.
+
+Use **Payment installments** to set a fixed amount, percentage or final remainder for an event. The due installment creates its own invoice. Track reservable gear in **Equipment stock**. A held or issued equipment reservation reserves its quantity for the event window until returned or canceled.
+
+## Sales and event operations
+
+Open **Reports** to compare the weighted pipeline with committed event value. Filter by event date, venue and stage. Adjust the probability of each open stage on the venue record. Use **Invoice aging** to open current and overdue balances.
+
+On an event, use **Customer tools** to allocate a single check, transfer or cash receipt across open invoices. Select **View allocated receipts** to reconcile or reverse the entire receipt. The invoice balance and collection link use the same ledger.
+
+Use **Floor plans** to enter the dimensions of a reserved room, its clearance requirements and fixed obstacles. Build an initial table arrangement from the guest count and adjust positions using the numeric controls. Resolve the displayed warnings before approving the plan. An approved plan prints with the event’s banquet order.
+
+Use **Equipment stock → Stocktake** to compare on-hand, unavailable and reserved units. Choose a venue and date before printing. Record temporary or damaged stock against the equipment item and check affected reservations.
+
+Use **Calendar subscriptions** for a venue or room. Copy its private subscription URL when generated. Links can expire or be revoked by the staff account that issued them. Reservation names in subscribed feeds are generic. To open an individual invitation, use the event’s **Open calendar invite** link.
+
+Use **Import CSV** to match incoming columns to Cyber Genie fields. Preview the mapping and enter a name to reuse it. **Recent imports** offers an undo for unedited rows that other items do not use. The result reports how many rows were retained.
+
+Rooms marked **List in public room search** appear in the website widget when they fit a requested date and group. A guest can carry their selection over to the hosted inquiry. Only an authorized hold or confirmed booking claims a room.
+
+## Updated workflow screenshots
+
+### Guest invoice
+
+![The customer opens a published booking invoice and sees the payable balance.](screenshots/booking-invoice.png)
+
+### Signed contract
+
+![The signed agreement keeps the customer’s signature and document reference.](screenshots/native-signing.png)
+
+### Event floor plan
+
+![The event team can review an editable room diagram and clearance warnings.](screenshots/event-floor-plan.png)
+
+### Widget room search
+
+![The booking widget checks published room availability and hands the choice off to an inquiry.](screenshots/venue-room-search.png)
+
+### Allocated venue receipt
+
+![The event team can allocate one receipt to multiple open invoices.](screenshots/venue-invoice-receipt.png)

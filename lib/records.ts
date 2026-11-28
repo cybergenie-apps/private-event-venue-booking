@@ -1,4 +1,8 @@
+import { floorItems,floorWarnings } from "./floor-layout";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { roomSections,roomWindow } from "./room-policy";
+const zEmail = z.email();
 import { definition as appDefinition } from "./definition";
 import { admin, first, must, type AdminClient } from "./database";
 import type { AppDefinition, AppRecord, Entity, FieldValue, Profile, RecordData, RecordDraft } from "./model";
@@ -180,6 +184,18 @@ export async function prepareRecord(
   }
   if (customer && entity.fields.some((field) => field.key === "customer")) data.customer = customer;
 
+  if(entity.key==="equipment"&&numberValue(data.unavailable)>numberValue(data.capacity))
+    throw new AppError("Unavailable units cannot exceed stock on hand.");
+  if(entity.key==="floor_plan") {
+    const room=references.get(stringValue(data.space));
+    if(!room||!parent||room.location_id!==parent.location_id||!valueArray(parent.data.spaces).includes(room.id))
+      throw new AppError("Choose a room reserved by this event.");
+    const items=floorItems(data.layout);
+    if(new Set(items.map(item=>item.id)).size!==items.length) throw new AppError("Use distinct furniture items.");
+    const warnings=floorWarnings(items,{width:numberValue(data.width),depth:numberValue(data.depth),clearance:numberValue(data.clearance)},
+      numberValue(parent.data.guests),numberValue(room.data.guest_capacity));
+    if(status==="approved"&&warnings.length) throw new AppError("Resolve layout warnings before approval.");
+  }
   const assignee = referenceId(data.assignee);
   if (assignee) {
     const assigneeProfile = must(await db.from("app_profiles").select("id,role,active,location_id").eq("id",assignee).maybeSingle()) as Profile | null;
@@ -200,6 +216,48 @@ export async function prepareRecord(
   }
   if (previous?.status !== status && ["closed","completed","complete"].includes(status)) data.completed_at = new Date().toISOString();
 
+  if (entity.key==="agreement") {
+    if (previous?.data.document_hash && (previous.title!==draft.title ||
+      ["event","terms","change_summary","agreement_type","new_start","new_end","new_spaces","countersigner"]
+        .some(key=>JSON.stringify(previous.data[key])!==JSON.stringify(data[key])))) {
+      throw new AppError("Issued agreement terms are locked. Create an addendum for later changes.",409,"SIGNATURE");
+    }
+    if (data.countersigner) parse(zEmail,data.countersigner);
+    if ((data.new_start || data.new_end) && (!data.new_start || !data.new_end ||
+      Date.parse(stringValue(data.new_end))<=Date.parse(stringValue(data.new_start)))) throw new AppError("Enter a valid new time range.");
+    if (!valueArray(data.new_spaces).length) data.new_spaces=null;
+  }
+  if (entity.key==="run_item") {
+    if (!parent?.starts_at) throw new AppError("Schedule the event before adding run sheet items.");
+    if (data.timing === "Fixed time" && !data.starts_at) throw new AppError("Enter a fixed time.");
+    data.event_start_snapshot = parent.starts_at;
+  }
+  if (entity.key==="invoice" && previous && ["open","overdue","paid"].includes(previous.status) &&
+    ["line_items","amount","customer","event"].some(key=>JSON.stringify(previous.data[key])!==JSON.stringify(data[key]))) {
+    throw new AppError("The issued invoice is locked. Issue a separate adjustment or void the invoice.",409,"PAYMENT");
+  }
+  if (entity.key==="invoice" && stringValue(data.reminder_offsets).split(/[\s,]+/).filter(Boolean)
+    .some(value=> !/^\d{1,3}$/.test(value))) throw new AppError("Enter reminder offsets as whole days.");
+  if (entity.key==="space") {
+    for (const key of ["opens_at","closes_at"]) if (data[key] && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(stringValue(data[key]))) {
+      throw new AppError("Use HH:MM for the room’s opening and closing hours.");
+    }
+    for (const id of valueArray(data.sections)) {
+      const part=references.get(id);
+      if (id===draft.id || !part || valueArray(part.data.sections).length || part.location_id!==location) {
+        throw new AppError("Choose physical sections at the same venue.");
+      }
+    }
+  }
+  if (entity.key==="event" && data.room_override===true && (!previous || previous.data.room_override!==true ||
+    previous.data.room_override_reason!==data.room_override_reason)) {
+    if (profile) assertManager(profile);
+    if (!stringValue(data.room_override_reason)) throw new AppError("Record why this room policy exception is approved.");
+    data.room_override_by=profile?.id ?? null;
+  }
+  if (entity.key==="equipment_booking" && parent?.kind==="event") {
+    data.starts_at=parent.starts_at;data.ends_at=parent.ends_at;
+  }
   const start = occurrence?.starts_at ?? (stringValue(data.starts_at) || null);
   const end = occurrence?.ends_at ?? (stringValue(data.ends_at) || null);
   if (end) validScheduledTime(start,end);
@@ -228,9 +286,21 @@ export async function prepareRecord(
     throw new AppError("Choose a future time.");
   }
   if (entity.key === "event" && resources.length) {
+    const leaves=resources.flatMap(id=>{
+      const room=references.get(id);
+      return room?roomSections(room):[];
+    });
+    if (new Set(leaves).size!==leaves.length) throw new AppError("Choose rooms made up of different physical sections.");
     const guests = numberValue(data.guests);
     const roomLimit = resources.reduce((sum,id) => sum + numberValue(references.get(id)?.data.guest_capacity),0);
     if (roomLimit && guests > roomLimit) throw new AppError("The selected spaces do not fit this group.");
+    const newWindow=!previous || previous.starts_at!==start || previous.ends_at!==end ||
+      JSON.stringify(previous.data.spaces)!==JSON.stringify(data.spaces) || previous.status==="tentative" || previous.status==="draft";
+    if (start && end && newWindow && !(data.room_override===true && data.room_override_by) &&
+      resources.some(id=>{
+        const room=references.get(id);
+        return room && roomWindow(room,start,end,zone,Date.now()).blocked;
+      })) throw new AppError("This time is outside the selected room’s booking policy.",409,"SCHEDULE");
   }
   if (entity.key === "session" && data.room &&
     numberValue(references.get(stringValue(data.room))?.data.guest_capacity) < numberValue(data.capacity)) {

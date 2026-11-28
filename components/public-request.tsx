@@ -14,17 +14,17 @@ type CatalogResponse = {
   options:{id:string;kind:string;activity:string;title:string;amount:number}[];
 };
 
-export function PublicRequest({initialMode,pass,defaultZone}:{initialMode?:string;pass?:string;defaultZone:string}) {
+export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initialData}:{initialMode?:string;initialOffer?:string;pass?:string;defaultZone:string;initialData?:Record<string,unknown>}) {
   const router = useRouter();
   const [mode,setMode] = useState<Intake>(app.intake.find((item) => item.key === initialMode) ?? app.intake[0]);
   const [catalog,setCatalog] = useState<CatalogResponse|null>(null);
-  const [offer,setOffer] = useState("");
+  const [offer,setOffer] = useState(initialOffer ?? "");
   const [name,setName] = useState("");
   const [email,setEmail] = useState("");
   const [phone,setPhone] = useState("");
   const [consent,setConsent] = useState(false);
   const [waitlist,setWaitlist] = useState(true);
-  const [data,setData] = useState<Record<string,unknown>>({});
+  const [data,setData] = useState<Record<string,unknown>>(initialData??{});
   const [file,setFile] = useState<File|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -41,7 +41,7 @@ export function PublicRequest({initialMode,pass,defaultZone}:{initialMode?:strin
   const offers = catalog?.catalog[mode.key] ?? [];
   const selected = offers.find((item) => item.id === offer);
   const timezone = stringValue(selected?.detail.timezone) || defaultZone;
-  const fields = entity.fields.filter((field) => mode.fields.includes(field.key));
+  const fields = entity.fields.filter((field) => mode.fields.includes(field.key)&&!["location","requested_spaces"].includes(field.key));
   const optionChoices = (kind:string) => (catalog?.options ?? []).filter((item) => item.kind === kind && item.activity === selected?.detail.activity)
     .map((item) => ({id:item.id,title:item.title+" · "+Money(item.amount)}));
 
@@ -53,7 +53,7 @@ export function PublicRequest({initialMode,pass,defaultZone}:{initialMode?:strin
     try {
       const result = await requestJson<{portal:string}>("intake",{
         requestId:requestId.current,mode:mode.key,offer:offer || undefined,name,email,phone,smsConsent:consent,
-        data:withDefaults,waitlist,passToken:mode.pass ? pass : undefined,
+        data:{...withDefaults,...(mode.kind==="inquiry"?{location:data.location,requested_spaces:data.requested_spaces}:{})},waitlist,passToken:mode.pass ? pass : undefined,
       });
       if (file) {
         try { await sendFile(file,{token:result.portal.split("/").at(-1)}); }
@@ -79,6 +79,7 @@ export function PublicRequest({initialMode,pass,defaultZone}:{initialMode?:strin
           }}>{item.label}</button>)}
       </div> : null}
       {pass && mode.pass ? <p className="notice">A membership or class pass is linked. Use the email on that pass.</p> : null}
+      {mode.kind==="inquiry"&&data.location?<p className="notice">Room and date carried over from availability search.</p>:null}
       {error ? <Failure>{error}</Failure> : null}
       {savedLink ? <Link className="button primary" href={savedLink}>Open saved request</Link> : null}
     </div>

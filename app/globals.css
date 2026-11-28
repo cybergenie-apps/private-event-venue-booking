@@ -324,3 +324,31 @@ tbody tr:hover { background:#f8faf8; }
   .card-body,.pad { padding:13px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none!important; scroll-behavior:auto!important; } }
+
+.v1-operator-form { padding:1rem; }
+
+.v1-calendar-controls { padding:0 1rem 1rem; display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.65rem; }
+.v1-calendar-days { display:grid; gap:1px; border-top:1px solid #dbe4e0; }
+.v1-calendar-days.week,.v1-calendar-days.month { grid-template-columns:repeat(7,minmax(0,1fr)); }
+.v1-calendar-days section { padding:.6rem; min-height:5rem; border:1px solid #eef2ee; }
+.v1-calendar-days h3 { font-size:.8rem; margin:0 0 .45rem; }
+.v1-calendar-event { width:100%; display:grid; gap:.25rem; text-align:left; border-radius:.45rem; margin:.25rem 0; padding:.5rem; overflow-wrap:anywhere; }
+@media(max-width:760px) { .v1-calendar-days.week,.v1-calendar-days.month { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+.v1-search-form { padding:1rem; }
+.v1-search-form input { flex:1; min-width:0; }
+.v1-agreement-terms { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.floor-diagram { display: block; width: min(100%, 36rem); max-height: 24rem; border: 1px solid currentColor; background: #f4faf7; color: #164b3f; }
+.floor-item { stroke: #287468; stroke-width: .16; fill: #c6e8dd; }
+.floor-item.obstacle { fill: #e1e5e4; stroke: #596765; }
+.floor-item.stage { fill: #e8e0f6; stroke: #66548b; }
+
+@media print {
+  body:has(.equipment-stocktake) .workspace-shell .sidebar,
+  body:has(.equipment-stocktake) .workspace-header,
+  body:has(.equipment-stocktake) .workspace-content > :not(.equipment-stocktake),
+  .equipment-stocktake .stocktake-controls { display: none; }
+  body:has(.equipment-stocktake) .workspace-shell { display: block; }
+  .equipment-stocktake { border: 0; box-shadow: none; }
+}
