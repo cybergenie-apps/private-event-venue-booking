@@ -178,7 +178,7 @@ export function Workspace() {
         {screen==="availability" && operator ? <VenueAvailability records={records} onChoose={begin}/>:null}
         {screen==="production" && operator ? <ProductionBoard records={records} zone={zone} onOpen={open}/>:null}
         {screen==="search" && operator?<WorkspaceSearch onOpen={open}/>:null}
-        {screen==="calendar" ? <><OperationsCalendar records={records} zone={zone} onOpen={open} mode="venue"/>{operator?<VenueFeeds records={records}/>:null}</>:null}
+        {screen==="calendar" ? <><OperationsCalendar records={records} zone={zone} onOpen={open}/>{operator?<VenueFeeds records={records}/>:null}</>:null}
         {screen==="reports" && operator ? <VenueReports records={records} onOpen={open}/>:null}
         {screen==="team" && operator ? <Team team={team} records={records} profile={profile} mode={mode} refresh={refresh}/>:null}
         {entity ? <>

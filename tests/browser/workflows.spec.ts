@@ -460,6 +460,48 @@ testWithGuest("published room search hands off the inquiry and calendar subscrip
   expect((await guest.request.get(url)).status()).toBe(404);
 });
 
+test("room calendars include combined bookings on both sides of local midnight",async ({page})=>{
+  await signIn(page);
+  async function make(kind:string,title:string,status:string,data:Record<string,unknown>) {
+    const result=await page.request.post("/api/record",{data:{kind,title,status,data}});
+    expect(result.ok(),await result.text()).toBeTruthy();
+    return await result.json() as AppRecord;
+  }
+  const venue=fixture.ids.site;
+  const east=await make("space","East Terrace","active",{location:venue,guest_capacity:30});
+  const west=await make("space","West Terrace","active",{location:venue,guest_capacity:30});
+  const joined=await make("space","Entire Terrace","active",{location:venue,guest_capacity:60,sections:[east.id,west.id]});
+  const today=new Date();
+  const starts=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()+2,0)).toISOString().slice(0,10);
+  const ends=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()+2,1)).toISOString().slice(0,10);
+  await make("event","Terrace reception","held",{location:venue,customer:fixture.ids.member,spaces:[joined.id],
+    starts_at:starts+"T21:00",ends_at:ends+"T01:00",guests:28});
+  await page.reload();
+  await page.getByRole("button",{name:"Calendar",exact:true}).click();
+  const controls=page.locator(".v1-calendar-controls");
+  await controls.getByLabel("Room").selectOption(east.id);
+  const booking=page.getByRole("button",{name:/Terrace reception/});
+  await page.getByRole("button",{name:"Day",exact:true}).click();
+  await controls.getByLabel("Date",{exact:true}).fill(ends);
+  await expect(booking).toBeVisible();
+  await page.getByRole("button",{name:"Week",exact:true}).click();
+  await expect(booking.first()).toBeVisible();
+  await page.getByRole("button",{name:"Month",exact:true}).click();
+  await expect(booking).toBeVisible();
+  await controls.getByLabel("Date",{exact:true}).fill(starts);
+  await expect(booking).toBeVisible();
+  await controls.getByLabel("Room").selectOption(west.id);
+  await expect(booking).toBeVisible();
+  await controls.getByLabel("Room").selectOption(fixture.ids.space);
+  await expect(booking).toHaveCount(0);
+  await controls.getByLabel("Room").selectOption(east.id);
+  await page.getByRole("button",{name:"Day",exact:true}).click();
+  await controls.getByLabel("Date",{exact:true}).fill(ends);
+  await page.screenshot({path:"artifacts/combined-room-calendar.png",animations:"disabled",fullPage:true});
+  await booking.click();
+  await expect(dialog(page).getByRole("heading",{name:"Terrace reception",exact:true})).toBeVisible();
+});
+
 test("mapped CSV commits once and retains records edited after the import",async ({page})=>{
   await signIn(page);
   const body={kind:"customer",preview:true,batch:randomUUID(),mapping:{title:"Client",email:"Email address",import_key:"External ID"},
