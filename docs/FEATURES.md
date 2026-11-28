@@ -113,6 +113,12 @@ Rooms marked **List in public room search** appear in the website widget when th
 
 ## Updated workflow screenshots
 
+### Filter the calendar by a physical room
+
+When you filter **Calendar** by a room, day, week, and month views include bookings for any combination that occupies that room. The date view uses the venue’s local time. An overnight booking appears on each day it occupies, and an event ending at midnight appears only on the days before that boundary. Select the booking to open its event details.
+
+![The East Terrace day calendar includes a reception booked in the combined Entire Terrace.](screenshots/combined-room-calendar.png)
+
 ### Guest invoice
 
 ![The customer opens a published booking invoice and sees the payable balance.](screenshots/booking-invoice.png)
