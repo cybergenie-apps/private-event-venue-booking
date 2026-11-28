@@ -1,6 +1,6 @@
 import { AppError } from "./validation";
 
-export function readCsv(source: string) {
+export function readCsv(source: string,requireTitle=true) {
   const rows: string[][] = [];
   let row: string[] = [];
   let value = "";
@@ -30,8 +30,8 @@ export function readCsv(source: string) {
     else value += char;
   }
   const headers = rows.shift();
-  if (!headers?.includes("title") || new Set(headers).size !== headers.length) {
-    throw new AppError("Include one title column and use unique column names.");
+  if (!headers || (requireTitle && !headers.includes("title")) || new Set(headers).size !== headers.length) {
+    throw new AppError(requireTitle?"Include one title column and use unique column names.":"Use unique column names.");
   }
   if (rows.length > 100) throw new AppError("Import up to 100 rows at a time.");
   if (rows.some((item) => item.length !== headers.length)) throw new AppError("Every row must match the header columns.");

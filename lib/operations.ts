@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { processVenueInvoices } from "./venue-invoices";
+import { issueVenueInstallments,promoteVenueHolds } from "./venue-schedule";
 import { admin, first, integrationsMode, must } from "./database";
 import type { AppRecord, Charge, EventRow, FileRow, MessageRow, Profile, RecordDraft } from "./model";
 import { canView, isOperator, stringValue } from "./model";
@@ -25,7 +27,7 @@ export async function recordDetails(profile:Profile,id:string) {
   const events = must(await eventQuery.order("id",{ascending:false}).limit(30)) as EventRow[];
   if (profile.role === "vendor") return {files,events,messages:[],payments:[]};
   const [messageResult,paymentResult,creditResult] = await Promise.all([
-    db.from("app_messages").select("*").eq("record_id",id).order("created_at",{ascending:false}).limit(20),
+    db.from("app_messages").select("*").eq("record_id",id).eq("private_message",false).order("created_at",{ascending:false}).limit(20),
     db.from("app_payments").select("*").eq("record_id",id).order("created_at",{ascending:false}).limit(20),
     db.from("app_credit_uses").select("pass_id").eq("pass_id",id).eq("cycle",row.data.credit_cycle ?? 0),
   ]);
@@ -127,7 +129,7 @@ export async function exportRecords(kind:string,profile:Profile) {
   return lines.join("\r\n");
 }
 
-export async function importRecords(kind:string,source:string,preview:boolean,profile:Profile) {
+export async function importRecords(kind:string,source:string,preview:boolean,profile:Profile,batch?:string) {
   assertOperator(profile);
   const entity = entityFor(kind);
   const db = admin();
@@ -148,9 +150,10 @@ export async function importRecords(kind:string,source:string,preview:boolean,pr
         outcome.push({row:index+2,title:row.title,status:"already imported"});
         continue;
       }
-      const draft = parse(draftSchema,{id:key,kind,title:row.title,status:row.status||undefined,data});
+      const title=row.title?.replace(/^'(?=[=+\-@])/,"");
+      const draft = parse(draftSchema,{id:key,kind,title,status:row.status||undefined,data});
       const prepared = await prepareRecord(db,draft,undefined,profile);
-      if (!preview) await writePrepared(db,prepared,profile,{origin:"csv"});
+      if (!preview) await writePrepared(db,prepared,profile,{origin:"csv",batch:batch??null});
       outcome.push({row:index+2,title:draft.title,status:preview ? "ready" : "imported"});
     } catch (error) {
       outcome.push({row:index+2,title:row.title,status:"error",detail:error instanceof AppError ? error.message : "Check the CSV values."});
@@ -216,7 +219,8 @@ export async function processScheduledRecords() {
         body:"A balance is due on "+row.title+".",link:true,dedup:"invoice:"+row.id+":"+today});
     }
   }
-  return {expired:expired.length};
+  const installments=await issueVenueInstallments();
+  return {expired:expired.length,installments,invoices:await processVenueInvoices(),holds:await promoteVenueHolds()};
 }
 
 export async function publishUpdates(row:AppRecord,previous:AppRecord|undefined) {
