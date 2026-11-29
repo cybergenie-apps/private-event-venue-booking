@@ -1,6 +1,7 @@
 import { postVenueBatchReceipt,venueBatchReceipts } from "@/lib/venue-batch-receipts";
 import { importMapped,undoVenueImport,venueImportSettings } from "@/lib/venue-imports";
 import { applyTaskTemplate } from "@/lib/task-templates";
+import { repeatVenueEvent } from "@/lib/venue-repeats";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { sendVenueAgreement,venueSigningAction,viewVenueAgreement } from "@/lib/venue-signing";
@@ -174,6 +175,10 @@ async function handlePost(request:Request, path:string[]) {
     case "venue/agreements/send": return appResponse(await sendVenueAgreement(profile,input));
     case "calendar/feeds": return appResponse(await editVenueFeed(profile,input));
     case "venue/availability": return appResponse(await findVenueSpaces(profile,input));
+    case "venue/repeat": {
+      const body=parse(z.object({id:uuid,version:z.number().int().positive(),count:z.number().int().min(1).max(12)}),input);
+      return appResponse(await repeatVenueEvent(profile,body.id,body.version,body.count));
+    }
     case "venue/receipts": return appResponse(await postVenueBatchReceipt(profile,input));
     case "venue/invoices": return appResponse(await issueVenueInvoice(input,profile),201);
     case "event-tasks/apply": {
