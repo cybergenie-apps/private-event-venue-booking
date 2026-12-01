@@ -2,6 +2,29 @@
 
 Self-hostable private-event sales, schedules, proposals, and event orders. Start with the synthetic demo in the [deployment guide](DEPLOY.md).
 
+## Contents
+
+- [Feature overview](#feature-overview)
+- [Daily work](#daily-work)
+- [Reusable event prep templates](#reusable-event-prep-templates)
+- [Workflow screenshots](#workflow-screenshots)
+- [Shared features](#shared-features)
+- [How to verify](#how-to-verify)
+- [Workflow references](#workflow-references)
+- [Availability, invoices and production](#availability-invoices-and-production)
+- [Website booking widget](#website-booking-widget)
+- [Sign an agreement or addendum](#sign-an-agreement-or-addendum)
+- [Tentative holds, installments and equipment](#tentative-holds-installments-and-equipment)
+- [Sales and event operations](#sales-and-event-operations)
+- [Updated workflow screenshots](#updated-workflow-screenshots)
+- [Supported features](#supported-features)
+
+## Feature overview
+
+- **Sell private events**. Capture inquiries and package reservations, find rooms, and turn tentative dates into confirmed events.
+- **Collect agreements and payments**. Send itemized proposals, obtain signatures, and invoice deposits, installments and balances.
+- **Prepare the event**. Coordinate menus, equipment, room layouts, run sheets and staff tasks in a printable banquet event order.
+
 ## Daily work
 
 - Capture public inquiries and fixed-package holds. Track lead source, guest count, location, space, and follow-up.
@@ -67,9 +90,7 @@ The browser suite exercises inquiries and invoices, native signing with a verifi
 
 ## Workflow references
 
-[Tripleseat event features](https://tripleseat.com/features/) · [Perfect Venue workflow](https://www.perfectvenue.com/about-us) · [Tripleseat automatic tasks](https://support.tripleseat.com/hc/en-us/articles/1500008952582-How-Do-I-Create-an-Automatic-Task)
-
-The shared scope covers day-to-day first-party workflows. Vendor-operated marketplaces, live OTA and accounting sync, native mobile apps, payroll, and general-purpose website builders are separate products or integrations.
+See the [comparison with other tools](COMPARISON.md) for examples of where the workflows overlap.
 
 ## Availability, invoices and production
 
@@ -150,3 +171,12 @@ Open **Customize dashboard** on Overview to show, hide, or reorder summary cards
 Open an upcoming confirmed event and expand **Repeat event weekly**. Preview up to twelve future dates in the venue’s time zone. Each result reports whether the rooms were reserved, already copied, or unavailable. Retrying uses the same copy for each original event and date. Each new reservation has its own record and starts with its own financial and agreement workflow.
 
 ![The weekly reservation preview reports a room conflict and an available week.](screenshots/weekly-room-bookings.png)
+
+## Supported features
+
+- **Inquiry and booking**. Public event requests and fixed-package reservations, source tracking, inquiry-to-event conversion, approved website embeds, published room search, one or multiple spaces per event, combined-room conflict checks, bookings that cross midnight, room hours and blackout dates, setup and teardown buffers, tentative queues with capacity offers, calendar room filters, repeat weekly room reservations.
+- **Proposals and agreements**. Itemized proposals with fees and taxes, menus and packages, customer acceptance, email-code signing, optional venue countersigner, versioned agreements and addenda, capacity recheck on date changes, printable signed documents.
+- **Billing**. Deposits, scheduled invoices, installments, extras and final balances, customer invoice links, reminders and aging, Stripe checkout, offline receipts, allocation across invoices and full receipt reversal.
+- **Event production**. Banquet event orders, relative and fixed run-sheet times, departments and owners, two-week production board, reusable prep checklists, floor-plan geometry and clearance warnings, equipment holds, stocktake and availability.
+- **Calendar and records**. Event calendar invites, revocable room and venue calendar feeds, weighted pipeline and committed value reports, CSV import mappings and undo for unused unedited rows, exports, personal dashboard layout.
+- **Access and communication**. Private staff workspace and scoped locations and roles, invite-based Supabase email or optional Google sign-in, responsive pages, expiring customer links, activity logs, private attachments, record-level access, Resend email, consent-based two-way Twilio SMS with delivery status and STOP/START, optional forwarding to a business phone, mapped CSV previews and exports, and local provider simulation.
