@@ -1,4 +1,4 @@
-# Venue Booking
+# Venue Booking: Private Event Booking Software
 
 Venue Booking is for independent event venues, restaurants with private dining, and small hospitality teams. Manage inquiries, room availability and holds, proposals and signed agreements, deposits and balances, and the banquet orders, floor plans, equipment and staff tasks that bring an event together. It can cover the core private-events workflow teams buy Tripleseat or Perfect Venue for.
 
@@ -32,3 +32,21 @@ The documented cloud setup uses Vercel for hosting, Supabase for data and sign-i
 | Twilio | Optional for SMS and call forwarding. The 30-day trial lists 100 SMS and 75 call minutes for testing, with verified numbers and country restrictions. Production numbers, usage and applicable registration or carrier fees are billed. [Trial limits](https://www.twilio.com/docs/usage/trials) |
 | Stripe | Optional for online deposits and invoice payments. Use a free [sandbox](https://docs.stripe.com/testing) with no real charges. U.S. Standard Payments charges 2.9% + 30¢ per successful domestic card transaction. [Stripe pricing](https://stripe.com/us/pricing) |
 | Google OAuth | Optional for Google sign-in. Create an OAuth client in your Google Cloud project. Access follows its consent settings and the app’s user permissions. [Configuration](https://supabase.com/docs/guides/auth/social-login/auth-google) |
+
+## Common questions
+
+### Can I manage event deposits and banquet event orders together?
+
+Yes. Send a proposal, collect deposits and balances through Stripe when configured, and print a banquet event order with service details for staff. [See the workflow and screenshots](docs/FEATURES.md#workflow-screenshots).
+
+### Can I try it without cloud accounts?
+
+Yes. Run the seeded demo with Node 24, npm, and Docker. It uses fictional data and simulated integrations. [Local setup](docs/DEPLOY.md#run-it-locally)
+
+### What do I need to self-host it?
+
+The hosted setup uses Vercel and Supabase. The documented email setup uses Resend for invitations, sign-in links, and app email. You can run the app for your own business with no software license fee under [Elastic License 2.0](LICENSE). Hosting and provider fees may apply. [Cloud setup and account requirements](docs/DEPLOY.md#deploy-to-the-cloud)
+
+## Managed software by Cyber Genie
+
+Visit [Cyber Genie](https://getcybergenie.com/) for managed small business software and custom builds.
