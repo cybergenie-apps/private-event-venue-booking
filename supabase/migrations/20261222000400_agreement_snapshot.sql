@@ -173,7 +173,6 @@ begin
         (kind<>'space' or location_id is distinct from booking.location_id or status<>'active')) then applied:='needs_review';
     else
       begin
-        perform public.app_validate_venue_rooms(booking.id,booking.location_id,chosen_spaces,coalesce((event_data->>'guests')::integer,0));
         if agreed_name is not null then
           insert into public.app_proposal_acceptances(record_id,audience,reviewed_version,digest,snapshot,signed_name)
             values(booking.id,public.app_guest_audience(booking.id),booking.version,proposal->>'digest',proposal->'snapshot',agreed_name);

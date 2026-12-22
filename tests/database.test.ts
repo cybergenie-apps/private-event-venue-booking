@@ -383,20 +383,71 @@ try {
 }
 
 {
-  const keys=Array.from({length:61},()=>randomUUID());
+  const existing=await db.from("app_messages").select("id",{count:"exact",head:true}).not("challenge_id","is",null)
+    .gt("created_at",new Date(Date.now()-15*60000).toISOString());
+  must(existing);
+  const remaining=Math.max(0,60-(existing.count??0));
+  const keys=Array.from({length:remaining+2},()=>randomUUID());
   const issue=(id:string,source:string|null)=>db.rpc("app_request_intake_code",{
     p_key:id,p_bucket:id,p_payload_hash:"synthetic-payload",p_source:source,p_email:id+"@example.test",
     p_code_hash:"fixture",p_body:"Synthetic verification",
   });
   try {
-    const sourceResults=await Promise.all(keys.slice(0,13).map(id=>issue(id,"synthetic-source-budget")));
-    assert.equal(sourceResults.filter(result=>!result.error).length,12);
-    assert.equal(sourceResults.filter(result=>result.error?.message.includes("RATE_LIMIT")).length,1);
-    const rest=await Promise.all(keys.slice(13).map(id=>issue(id,null)));
-    assert.equal(rest.filter(result=>!result.error).length,48);
-    assert.match((await issue(randomUUID(),null)).error?.message??"",/RATE_LIMIT/);
+    let used=0;
+    if (remaining>=13) {
+      const sourceResults=await Promise.all(keys.slice(0,13).map(id=>issue(id,"synthetic-source-budget")));
+      assert.equal(sourceResults.filter(result=>!result.error).length,12);
+      assert.equal(sourceResults.filter(result=>result.error?.message.includes("RATE_LIMIT")).length,1);
+      used=12;
+    } else console.log("Source budget test skipped: active synthetic issuance window has fewer than 13 free slots.");
+    const offset=used?13:0;
+    const rest=await Promise.all(keys.slice(offset,offset+remaining-used).map(id=>issue(id,null)));
+    assert.equal(rest.filter(result=>!result.error).length,remaining-used);
+    assert.match((await issue(keys[offset+remaining-used],null)).error?.message??"",/RATE_LIMIT/);
   } finally {
     must(await db.from("app_messages").delete().in("challenge_id",keys));
   }
-  console.log("✓ Independent source and installation issuance budgets");
+  console.log("✓ Installation issuance budget and available source-budget coverage");
+}
+
+{
+  const id=randomUUID(),otherId=randomUUID(),firstPayment=randomUUID(),secondPayment=randomUUID(),intent="pi_fixture_conflict_"+id;
+  for(const recordId of [id,otherId]) {
+    must(await db.from("app_records").insert({id:recordId,kind:"invoice",status:"open",title:"Synthetic intent review",amount_cents:1000}));
+  }
+  for(const [payment,recordId] of [[firstPayment,id],[secondPayment,otherId]]) {
+    must(await db.from("app_payments").insert({id:payment,record_id:recordId,purpose:"invoice",amount:1000,currency:"usd",target_status:"paid"}));
+  }
+  const notice=(payment:string)=>db.rpc("app_apply_payment",{p_event_id:"evt_fixture_"+payment,p_payment:payment,p_category:"paid",p_amount:1000,
+    p_currency:"usd",p_checkout:null,p_intent:intent,p_subscription:null});
+  assert.equal(must(await notice(firstPayment)),"paid");
+  assert.equal(must(await notice(secondPayment)),"needs_review");
+  const flags=must(await db.from("app_payments").select("review_required").in("id",[firstPayment,secondPayment]));
+  assert.equal(flags?.every(payment=>payment.review_required),true);
+  assert.ok((await db.rpc("app_prepare_refund",{p_actor:ownerId,p_record:id,p_payment:firstPayment,p_key:randomUUID(),p_requested:500})).error);
+  console.log("✓ Conflicting payment intent requires reconciliation before refund");
+}
+
+{
+  const contact=randomUUID(), inquiry=randomUUID(), phone="+14155550117", key=randomUUID();
+  try {
+    must(await db.from("app_records").insert({id:contact,kind:"customer",status:"active",title:"Synthetic SMS reservation",
+      data:{phone,sms_consent:true,sms_consent_phone:phone,sms_consent_recorded_at:new Date().toISOString(),
+      sms_consent_source:"operator_confirmation",sms_consent_purpose:"transactional_booking",sms_consent_notice:"fixture"}}));
+    must(await db.from("app_records").insert({id:inquiry,kind:"inquiry",status:"new",title:"Synthetic SMS inquiry",customer_id:contact}));
+    must(await db.rpc("app_queue_guest_message",{p_record:inquiry,p_version:1,p_hash:key,p_fields:{
+      channel:"sms",recipient:phone,subject:"Synthetic update",body:"Synthetic message",provenance_required:true,
+    }}));
+    const job=first(must(await db.from("app_messages").update({status:"sending",attempts:1}).eq("record_id",inquiry).select("id").single()));
+    assert.equal(must(await db.rpc("app_message_current",{p_message:job.id})),true);
+    must(await db.from("app_sms_opt_out").insert({phone,active:true}));
+    assert.equal(must(await db.rpc("app_reserve_sms",{p_message:job.id,p_attempts:1,p_note:"Synthetic"})),false);
+    assert.equal(first(must(await db.from("app_messages").select("status").eq("id",job.id).single())).status,"sending");
+  } finally {
+    must(await db.from("app_sms_opt_out").delete().eq("phone",phone));
+    must(await db.from("app_messages").delete().eq("record_id",inquiry));
+    must(await db.from("app_records").delete().eq("id",inquiry));
+    must(await db.from("app_records").delete().eq("id",contact));
+  }
+  console.log("✓ SMS opt-out rechecked at provider reservation");
 }

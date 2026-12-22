@@ -179,7 +179,10 @@ export async function refundPayment(record:AppRecord,paymentId:string,requestId:
   const operation=first(must(await db.rpc("app_prepare_refund",{
     p_actor:profile.id,p_record:record.id,p_payment:paymentId,p_key:requestId,p_requested:requested??null,
   })) as RefundRequest|RefundRequest[]);
-  if (operation.status!=="pending") return {status:operation.status};
+  if (operation.status!=="pending") {
+    if (operation.needs_lookup && operation.status==="requested") throw new AppError("This refund needs provider reconciliation.",409,"PAYMENT");
+    return {status:operation.status};
+  }
   const report=async(provider:string,status:string)=>{
     const result=must(await db.rpc("app_record_refund_result",{p_key:operation.id,p_provider:provider,
       p_intent:operation.provider_intent,p_amount:operation.amount,p_status:status}));

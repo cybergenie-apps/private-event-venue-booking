@@ -95,23 +95,25 @@ create trigger app_protect_signed_customer before update on public.app_records
   for each row execute function public.app_protect_signed_customer();
 revoke all on function public.app_protect_signed_customer() from public,anon,authenticated;
 
-create function public.app_current_proposal_signer(p_record uuid) returns text
+create function public.app_current_proposal_acceptance(p_record uuid) returns jsonb
 language plpgsql set search_path=public,pg_catalog as $$
 declare
   item public.app_records;
   scope jsonb;
-  signer text;
+  evidence jsonb;
 begin
   scope:=public.app_guest_audience(p_record);
   select * into item from public.app_records where id=p_record and kind='event';
   if scope is null or item.status not in ('accepted','confirmed','completed') then return null; end if;
-  select signed_name into signer from public.app_proposal_acceptances where record_id=item.id and audience=scope
-    and digest=item.data->>'accepted_digest' order by reviewed_version desc limit 1;
-  return signer;
+  select jsonb_build_object('signed_name',signed_name,'signed_at',signed_at,'digest',digest,
+    'snapshot',snapshot-'space_ids'-'menu_ids'-'package_id'-'venue_id') into evidence
+    from public.app_proposal_acceptances where record_id=item.id and audience=scope
+      and digest=item.data->>'accepted_digest' order by reviewed_version desc limit 1;
+  return evidence;
 end;
 $$;
-revoke all on function public.app_current_proposal_signer(uuid) from public,anon,authenticated;
-grant execute on function public.app_current_proposal_signer(uuid) to service_role;
+revoke all on function public.app_current_proposal_acceptance(uuid) from public,anon,authenticated;
+grant execute on function public.app_current_proposal_acceptance(uuid) to service_role;
 
 create function public.app_accept_guest_proposal(p_token text,p_record uuid,p_version integer,p_digest text,
   p_name text,p_consent boolean) returns public.app_records
@@ -132,7 +134,6 @@ begin
     raise exception 'STALE: The proposal changed. Refresh and review the current terms.';
   end if;
   rooms:=array(select value::uuid from jsonb_array_elements_text(coalesce(item.data->'spaces','[]'::jsonb)));
-  perform public.app_validate_venue_rooms(item.id,item.location_id,rooms,coalesce((item.data->>'guests')::integer,0));
   scope:=public.app_guest_audience(item.id);
   insert into public.app_proposal_acceptances(record_id,audience,reviewed_version,digest,snapshot,signed_name)
     values(item.id,scope,p_version,p_digest,reviewed->'snapshot',trim(p_name));

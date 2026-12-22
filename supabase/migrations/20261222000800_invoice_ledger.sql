@@ -74,6 +74,27 @@ begin
 end;
 $$;
 
+-- An intent linked to multiple payment rows requires operator reconciliation.
+create function public.app_flag_intent_conflict(p_intent text) returns void
+language plpgsql set search_path=public,pg_catalog as $$
+declare
+  payment public.app_payments;
+  item public.app_records;
+begin
+  for payment in select * from public.app_payments where provider_intent=p_intent order by record_id,id loop
+    item:=public.app_lock_billing_record(payment.record_id);
+    update public.app_payments set review_required=true where id=payment.id;
+    if item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
+    else update public.app_records set data=data||jsonb_build_object('payment_status','needs_review'),
+      version=version+1,updated_at=now() where id=item.id; end if;
+    insert into public.app_events(record_id,type,detail) values(item.id,'payment_needs_review',
+      jsonb_build_object('payment',payment.id,'reason','ambiguous payment intent'));
+  end loop;
+end;
+$$;
+revoke all on function public.app_flag_intent_conflict(text) from public,anon,authenticated;
+grant execute on function public.app_flag_intent_conflict(text) to service_role;
+
 create function public.app_remember_stripe_refund(p_intent text,p_amount integer,p_currency text) returns void
 language sql set search_path=public,pg_catalog as $$
   insert into public.app_pending_stripe_refunds(intent,amount,currency) values(p_intent,p_amount,p_currency)
@@ -146,6 +167,7 @@ declare
   refunded_cents integer:=0;
   scope jsonb;
   needs_review boolean:=false;
+  intent_conflict boolean:=false;
 begin
   if p_intent is not null then perform pg_advisory_xact_lock(hashtextextended(p_intent,47)); end if;
   insert into public.app_provider_events(provider,id,category) values ('stripe',p_event_id,p_category)
@@ -159,6 +181,10 @@ begin
     end if;
     if p_payment is null then
       perform public.app_remember_stripe_refund(p_intent,p_amount,p_currency);
+      if (select count(*) from public.app_payments where provider_intent=p_intent)>1 then
+        perform public.app_flag_intent_conflict(p_intent);
+        return 'needs_review';
+      end if;
       return 'pending';
     end if;
   end if;
@@ -235,7 +261,8 @@ begin
         refunded_cents:=pending.amount;
       else needs_review:=true; end if;
     end if;
-    if exists(select 1 from public.app_payments where provider_intent=p_intent and id<>pay.id) then needs_review:=true; end if;
+    if exists(select 1 from public.app_payments where provider_intent=p_intent and id<>pay.id) then
+      needs_review:=true;intent_conflict:=true; end if;
   end if;
   perform id from public.app_records where id in (
     select resource_id from public.app_allocations where record_id = item.id
@@ -244,7 +271,8 @@ begin
     item.status in ('cancelled','archived','expired','refunded','void','declined','ended') or item.hold_until <= clock_timestamp() then
     update public.app_payments set status='issue',provider_intent=p_intent,refunded=refunded_cents,
       provider_subscription=p_subscription,paid_at=now(),received_amount=greatest(0,p_amount),received_currency=p_currency where id=pay.id;
-    if item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
+    if intent_conflict then perform public.app_flag_intent_conflict(p_intent);
+    elsif item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
     else update public.app_records set data = data || jsonb_build_object('payment_status','needs_review'),
       version=version+1,updated_at=now() where id=item.id; end if;
     insert into public.app_events (record_id,type,detail)
@@ -393,24 +421,29 @@ begin
   if p_stage not in ('deposit','balance','extra','installment') then raise exception 'PAYMENT: Choose an invoice type.'; end if;
   if p_stage in ('deposit','balance') then
     select * into invoice from public.app_records where kind='invoice' and parent_id=booking.id
-      and customer_id=booking.customer_id and data->>'invoice_stage'=p_stage and status<>'void' order by created_at limit 1;
-    if invoice.id is not null then return invoice; end if;
+      and customer_id=booking.customer_id and location_id is not distinct from booking.location_id and data->>'invoice_stage'=p_stage and status<>'void' order by created_at limit 1;
+    if invoice.id is not null then
+      if p_stage='deposit' and invoice.amount_cents is distinct from coalesce((booking.data->>'deposit')::integer,0) then
+        raise exception 'PAYMENT: Resolve the existing deposit invoice before accepting or issuing changed deposit terms.';
+      end if;
+      return invoice;
+    end if;
   end if;
   issue_key:=p_event::text||':'||p_stage||':'||p_key::text;
   select * into invoice from public.app_records where kind='invoice' and data->>'issue_key'=issue_key;
   if invoice.id is not null then
-    if invoice.customer_id is distinct from booking.customer_id then raise exception 'PAYMENT: Use a new invoice request for this customer.'; end if;
+    if invoice.customer_id is distinct from booking.customer_id or invoice.location_id is distinct from booking.location_id then raise exception 'PAYMENT: Use a new invoice request for this customer.'; end if;
     return invoice;
   end if;
   if p_stage='installment' and not p_scheduled and p_due>(now() at time zone coalesce(booking.data->>'timezone','America/Los_Angeles'))::date then
     raise exception 'PAYMENT: The installment is not due at this venue yet.';
   end if;
   if p_stage<>'extra' and exists(select 1 from public.app_records where kind='invoice' and parent_id=booking.id
-    and customer_id is distinct from booking.customer_id and status<>'void' and data->>'invoice_stage' in ('deposit','balance','installment')) then
+    and (customer_id is distinct from booking.customer_id or location_id is distinct from booking.location_id) and status<>'void' and data->>'invoice_stage' in ('deposit','balance','installment')) then
     raise exception 'PAYMENT: Resolve the previous customer’s booking invoices before issuing a new one.';
   end if;
   select coalesce(sum(amount_cents),0)::integer into issued_total from public.app_records
-    where kind='invoice' and parent_id=booking.id and status<>'void' and customer_id=booking.customer_id
+    where kind='invoice' and parent_id=booking.id and status<>'void' and customer_id=booking.customer_id and location_id is not distinct from booking.location_id
       and data->>'invoice_stage' in ('deposit','balance','installment');
   if p_stage='deposit' then
     line_title:='Booking deposit';
@@ -447,8 +480,11 @@ $$;
 -- Repair derived invoice totals where a ledger is present. Historical paid
 -- records without a ledger require operator reconciliation.
 do $$
-declare invoice uuid;
+declare invoice uuid; conflicting text;
 begin
+  for conflicting in select provider_intent from public.app_payments where provider_intent is not null group by provider_intent having count(*)>1 loop
+    perform public.app_flag_intent_conflict(conflicting);
+  end loop;
   for invoice in select r.id from public.app_records r where r.kind='invoice'
     and exists(select 1 from public.app_payments p where p.record_id=r.id and p.paid_at is not null) loop
     perform public.app_reconcile_invoice(invoice);

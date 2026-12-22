@@ -14,13 +14,13 @@ export function allowedPayments(entity: Pick<Entity,"payments">, record: Pick<Ap
 }
 
 export function isBookingInvoice(invoice:AppRecord,event:AppRecord) {
-  return invoice.kind==="invoice" && invoice.parent_id===event.id && invoice.customer_id===event.customer_id &&
+  return invoice.kind==="invoice" && invoice.parent_id===event.id && invoice.customer_id===event.customer_id && invoice.location_id===event.location_id &&
     invoice.status!=="void" && ["deposit","balance","installment"].includes(String(invoice.data.invoice_stage));
 }
 
 export function bookingInvoiceTotals(event:AppRecord,invoices:AppRecord[]) {
   const current=invoices.filter(invoice=>invoice.kind==="invoice" && invoice.parent_id===event.id &&
-    invoice.customer_id===event.customer_id && ["open","overdue","paid"].includes(invoice.status));
+    invoice.customer_id===event.customer_id && invoice.location_id===event.location_id && ["open","overdue","paid"].includes(invoice.status));
   const booking=current.filter(invoice=>isBookingInvoice(invoice,event));
   const additional=current.filter(invoice=>!isBookingInvoice(invoice,event));
   return {

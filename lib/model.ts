@@ -84,6 +84,7 @@ export type Charge = {
   refunded: number;
   batch_receipt_id?:string;
   received_amount?:number|null;
+  received_currency?:string|null;
   review_required?:boolean;
   refund_request?:{id:string;requested_amount:number|null;amount:number;status:string};
   tender?: "stripe"|"cash"|"check"|"bank"|"other";
@@ -202,6 +203,11 @@ export type PublicOffer = {
   detail: RecordData;
 };
 
+export type ReviewedProposal = {
+  title:string;amount_cents:number;starts_at:string|null;ends_at:string|null;hold_until?:string|null;venue:string|null;data:RecordData;
+};
+export type ProposalAcceptance = {signed_name:string;signed_at:string;digest:string;snapshot:ReviewedProposal};
+
 export type PortalView = {
   review?: {version:number;digest:string};
   unbilled_cents?:number;
@@ -223,6 +229,7 @@ export type PortalView = {
   canMessage: boolean;
   canWaive: boolean;
   signature?: string;
+  acceptedProposal?:ProposalAcceptance;
   venueName?:string;
   payments: { purpose: PaymentPurpose; label: string; amount: number }[];
 };

@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { definition } from "@/lib/definition";
-import type { AppDefinition, AppRecord, Profile } from "@/lib/model";
+import type { AppDefinition, AppRecord, Profile, ProposalAcceptance } from "@/lib/model";
 import { isOperator, stringValue } from "@/lib/model";
 import { displayContractDate, displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, Status } from "./ui";
 
 import { FloorDiagram } from "./venue-floorplan";
 import { floorItems } from "@/lib/floor-layout";
+import { ProposalTerms } from "./proposal-terms";
 import { runSheet } from "@/lib/run-sheet";
 
 const app:AppDefinition = definition;
@@ -23,14 +24,15 @@ export function PrintRecord({id}:{id:string}) {
   const [team,setTeam] = useState<Profile[]>([]);
   const [error,setError] = useState("");
   const [history,setHistory]=useState<AgreementHistory>();
+  const [accepted,setAccepted]=useState<ProposalAcceptance[]>([]);
   useEffect(() => {
     let current = true;
     requestJson<{records:AppRecord[];profile:Profile;team:Profile[]}>("workspace").then(async ({records,profile,team}) => {
       if (!isOperator(profile)) throw new Error("Sign in as staff to view this document.");
       const record=records.find(row=>row.id===id);
       if (!record) throw new Error("The document could not be found.");
-      const archive=record.kind==="agreement"?(await requestJson<{agreementHistory?:AgreementHistory}>("record?id="+id)).agreementHistory:undefined;
-      if(current){setRows(records);setTeam(team);setHistory(archive);}
+      const archive=["agreement","event"].includes(record.kind)?await requestJson<{agreementHistory?:AgreementHistory;proposalAcceptances?:ProposalAcceptance[]}>("record?id="+id):null;
+      if(current){setRows(records);setTeam(team);setHistory(archive?.agreementHistory);setAccepted(archive?.proposalAcceptances??[]);}
     }).catch((error)=>{if(current)setError(messageOf(error));});
     return ()=>{current=false;};
   },[id]);
@@ -76,6 +78,11 @@ export function PrintRecord({id}:{id:string}) {
         {history.signers.map(signer=><p key={signer.signer_role}>{signer.signer_role}: {signer.signed_name && signer.signed_at?
           signer.signed_name+" · "+displayContractDate(signer.signed_at,zone):signer.declined_at?"Declined":"Awaiting signature"}</p>)}
       </section>:null}
+      {accepted.map(acceptance=><section className="panel-gap" key={acceptance.digest}>
+        <h2>Accepted proposal history</h2>
+        <p>{acceptance.signed_name} · {displayContractDate(acceptance.signed_at,zone)}</p>
+        <ProposalTerms proposal={acceptance.snapshot}/><small>Document reference {acceptance.digest}</small>
+      </section>)}
       {record.data.signed_name ? <p className="notice">Accepted by {stringValue(record.data.signed_name)} · {displayDate(stringValue(record.data.signed_at),zone)}</p>:null}
       {record.kind==="event" && runSheet(rows,record.id).length ? <>
         <h2>Run of show</h2>

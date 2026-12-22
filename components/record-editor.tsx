@@ -89,6 +89,12 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   async function updateDetails() {
     if (id) setDetail(await requestJson<Details>("record?id="+id));
   }
+  async function refreshBillingRecord() {
+    await updateDetails();
+    const next=await requestJson<{records:AppRecord[]}>("workspace");
+    const latest=next.records.find(row=>row.id===id);
+    if(latest){setStatus(latest.status);setTitle(latest.title);setData(beginning(entity,latest));await onSave(latest);}
+  }
   async function save(event:FormEvent) {
     event.preventDefault();
     const allowed = operator ? data : Object.fromEntries(Object.entries(data)
@@ -109,10 +115,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     await run(async () => {
       const result = await requestJson<{result:string}>("payments/demo",{id,payment:checkout.payment});
       setCheckout(null);
-      await updateDetails();
-      const next = await requestJson<{records:AppRecord[]}>("workspace");
-      const updated = next.records.find((row)=>row.id===id);
-      if(updated){setStatus(updated.status);setData(beginning(entity,updated));await onSave(updated);}
+      await refreshBillingRecord();
       setNotice(["paid","duplicate","already_processed"].includes(result.result) ? "Test payment recorded." : "Test payment requires review.");
     });
   }
@@ -170,7 +173,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
       try {
         const result=await requestJson<{status:string}>("payments/refund",{id,payment:refund,request:operation.request,amount});
         setRefundOutcome(result.status);
-        await updateDetails();await reload();
+        await refreshBillingRecord();
       } catch(error) {
         if (error instanceof ApiError && error.code==="REFUND_INPUT") clearRefundKey(refund);
         if (error instanceof ApiError && error.code==="PAYMENT") await updateDetails().catch(()=>undefined);
@@ -184,7 +187,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     await run(async()=>{
       await requestJson("payments/refund/ack",{id,payment:refund,request});
       clearRefundKey(refund);setRefund("");setRefundAmount("");setRefundOutcome("");
-      await updateDetails();await reload();
+      await refreshBillingRecord();
       setNotice("Refund status acknowledged.");
     });
   }
@@ -192,10 +195,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     if (!billingAction) return;
     await run(async () => {
       const result = await requestJson<{status:string}>("payments/subscription",{id,command:billingAction});
-      setBillingAction(null); await updateDetails();
-      const next = await requestJson<{records:AppRecord[]}>("workspace");
-      const latest=next.records.find((row)=>row.id===id);
-      if(latest){setStatus(latest.status);setData(beginning(entity,latest));await onSave(latest);}
+      setBillingAction(null); await refreshBillingRecord();
       setNotice("Subscription "+result.status+".");
     });
   }
@@ -341,9 +341,12 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
           </div>:<div className="notice"><p>Local test checkout · {Money(checkout.amount)}</p>
             <button className="button primary" disabled={busy} onClick={complete}>Complete test payment</button></div>}
           {detail?.payments.length ? <ul className="payment-list">{detail.payments.map((item)=><li key={item.id}>
-            <span>{labelFor(item.purpose)} · {Money(item.received_amount??item.amount)}{item.received_amount!=null && item.received_amount!==item.amount?" received (expected "+Money(item.amount)+")":""}{item.refunded ? " · refunded "+Money(item.refunded):""}</span>
+            <span>{labelFor(item.purpose)} · {item.received_currency && item.received_currency!=="usd"?
+              "Provider reported "+(item.received_amount??item.amount)+" minor units "+item.received_currency.toUpperCase()+" (expected "+Money(item.amount)+")":
+              item.status==="issue" && !item.received_currency?"Expected "+Money(item.amount)+" (received currency needs review)":
+              Money(item.received_amount??item.amount)+(item.received_amount!=null && item.received_amount!==item.amount?" received (expected "+Money(item.amount)+")":"")}{item.refunded ? " · refunded "+(item.received_currency && item.received_currency!=="usd"?item.refunded+" minor units "+item.received_currency.toUpperCase():Money(item.refunded)):""}</span>
             <Status value={item.status}/>
-            {["owner","manager"].includes(profile.role) && (item.refund_request || ["paid","issue"].includes(item.status) && !item.review_required && (item.tender ?? "stripe")==="stripe" && item.provider_intent && item.refunded<(item.received_amount??item.amount)) ?
+            {["owner","manager"].includes(profile.role) && (item.refund_request || ["paid","issue"].includes(item.status) && !item.review_required && (item.status!=="issue" || item.received_currency==="usd") && (item.tender ?? "stripe")==="stripe" && item.provider_intent && item.refunded<(item.received_amount??item.amount)) ?
               <button className="button small subtle" onClick={()=>openRefund(item.id)}>{item.refund_request?"Review refund":"Refund"}</button>:null}
           </li>)}</ul>:null}
           {subscribed && record.kind==="pass" && record.status!=="ended" && ["owner","manager"].includes(profile.role) ? <div className="actions">

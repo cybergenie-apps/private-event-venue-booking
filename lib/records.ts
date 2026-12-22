@@ -337,9 +337,9 @@ export async function prepareRecord(
   if (previous?.data.signed_name && draft.data?.customer!==undefined && customer!==previous.customer_id) {
     throw new AppError("Create a revised event for a different customer. The signed booking belongs to its original party.",409,"SIGNATURE");
   }
-  if (previous?.data.signed_name &&
-    ["amount","line_items","tax_percent","fees","discount","deposit","contract","notes","starts_at","ends_at","guests","spaces","menus","package"]
-      .some((key) => JSON.stringify(data[key]) !== JSON.stringify(previous.data[key]))) {
+  if (previous?.data.signed_name && (previous.title!==draft.title ||
+    ["amount","line_items","tax_percent","fees","discount","deposit","balance_due_at","contract","notes","starts_at","ends_at","guests","spaces","menus","package","location"]
+      .some((key) => JSON.stringify(data[key]) !== JSON.stringify(previous.data[key])))) {
     throw new AppError("The terms of an accepted proposal are locked. Create a revised copy for new terms.",409,"SIGNATURE");
   }
   if (previous && amount !== previous.amount_cents) {

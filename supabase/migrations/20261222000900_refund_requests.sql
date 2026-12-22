@@ -40,7 +40,7 @@ begin
     if operation.payment_id<>p_payment or operation.record_id<>p_record or operation.requested_amount is distinct from p_requested then
       raise exception 'PAYMENT: This refund request was already used for different details.';
     end if;
-    if operation.status='pending' and (operation.created_at<=now()-interval '23 hours' or
+    if operation.status='pending' and (operation.created_at<=now()-interval '23 hours' or payment.review_required or
       payment.refunded<>operation.base_refunded) then
       update public.app_refund_requests set needs_lookup=true where id=operation.id returning * into operation;
     end if;
@@ -51,7 +51,7 @@ begin
   end if;
   cents:=coalesce(p_requested,coalesce(payment.received_amount,payment.amount)-payment.refunded);
   if payment.provider_intent is null or payment.paid_at is null or payment.status not in ('paid','issue') or
-    payment.review_required or (payment.status='issue' and payment.received_currency is distinct from payment.currency) then
+    payment.review_required or (select count(*) from public.app_payments where provider_intent=payment.provider_intent)<>1 or (payment.status='issue' and payment.received_currency is distinct from payment.currency) then
     raise exception 'REFUND_INPUT: Reconcile this payment with the provider before requesting a refund.';
   end if;
   if cents<=0 or cents>coalesce(payment.received_amount,payment.amount)-payment.refunded then
@@ -75,8 +75,16 @@ begin
   perform public.app_lock_billing_record(operation.record_id);
   select * into payment from public.app_payments where id=operation.payment_id for update;
   select * into operation from public.app_refund_requests where id=p_key for update;
-  if operation.id is null or operation.provider_intent is distinct from p_intent or operation.amount<>p_amount or
-    (operation.provider_refund is not null and operation.provider_refund<>p_provider) then return 'unmatched'; end if;
+  if operation.id is null then return 'unmatched'; end if;
+  if operation.provider_intent is distinct from p_intent or operation.amount<>p_amount or
+    (operation.provider_refund is not null and operation.provider_refund<>p_provider) then
+    update public.app_payments set review_required=true where id=operation.payment_id;
+    update public.app_refund_requests set needs_lookup=true where id=operation.id;
+    perform public.app_reconcile_invoice(operation.record_id);
+    insert into public.app_events(record_id,type,detail) values(operation.record_id,'payment_needs_review',
+      jsonb_build_object('refund_request',operation.id,'reason','provider refund evidence mismatch'));
+    return 'unmatched';
+  end if;
   if operation.provider_refund is null then
     insert into public.app_events(record_id,actor_id,type,detail) values(operation.record_id,operation.actor_id,'refund_requested',
       jsonb_build_object('amount',operation.amount,'provider_status',p_status,'request',operation.id));

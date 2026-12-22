@@ -88,30 +88,6 @@ type Delivery = {
 
 async function deliver(job: MessageRow): Promise<Delivery | null> {
   const db = admin();
-  if(job.expected_hold) {
-    const hold=await recordById(db,job.record_id);
-    if(hold.status!=="held"||!hold.hold_until||Date.parse(hold.hold_until)!==Date.parse(job.expected_hold)||
-      Date.parse(hold.hold_until)<=Date.now()||!hold.customer_id) return {status:"suppressed",id:null};
-    const person=await recordById(db,hold.customer_id);
-    if(person.data.email!==job.recipient) return {status:"suppressed",id:null};
-  }
-  if (job.invoice_due) {
-    const invoice=await recordById(db,job.record_id);
-    const contact=invoice.customer_id ? await recordById(db,invoice.customer_id):null;
-    if (!["open","overdue"].includes(invoice.status) || invoice.data.due_on!==job.invoice_due ||
-      invoice.data.send_reminders!==true || invoice.data.payment_status==="needs_review" ||
-      !must(await db.rpc("app_invoice_checkout_ready",{p_record:invoice.id})) || Number(invoice.data.paid_cents ?? 0)>=invoice.amount_cents ||
-      contact?.data.email!==job.recipient) return {status:"suppressed",id:null};
-  }
-  if (job.channel === "sms") {
-    const blocked = must(await db.from("app_sms_opt_out").select("phone").eq("phone",job.recipient).eq("active",true).maybeSingle());
-    const record = await recordById(db,job.record_id);
-    const contact = record.customer_id && await recordById(db,record.customer_id);
-    if (blocked || !contact || contact.data.sms_consent !== true || e164(stringValue(contact.data.phone)) !== job.recipient ||
-      ((job.portal_hash || integrationsMode()==="live") && !hasSmsEvidence(contact.data,job.recipient))) {
-      return {status:"suppressed",id:null};
-    }
-  }
   if (!must(await db.rpc("app_message_current",{p_message:job.id}))) return {status:"suppressed",id:null};
   const mode = integrationsMode();
   if (mode === "demo") return {status:"simulated",id:"local-"+job.id};
@@ -132,10 +108,8 @@ async function deliver(job: MessageRow): Promise<Delivery | null> {
   const message = prepareTwilioSms(job);
   // Reserve the provider submission before sending. A network failure can leave
   // acceptance unknown, and a second submission could send a duplicate text.
-  const reserved = must(await db.from("app_messages").update({
-    status: "unconfirmed", leased_at: null, last_error: unconfirmedSmsNote,
-  }).eq("id", job.id).eq("status", "sending").eq("attempts", job.attempts).select("id").maybeSingle());
-  if (!reserved) return null;
+  const reserved=must(await db.rpc("app_reserve_sms",{p_message:job.id,p_attempts:job.attempts,p_note:unconfirmedSmsNote}));
+  if (!reserved) return {status:"suppressed",id:null};
   return { ...await submitTwilioSms(message), expectedStatus: "unconfirmed" };
 }
 

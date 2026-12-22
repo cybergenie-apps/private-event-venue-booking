@@ -33,8 +33,8 @@ test("Twilio STOP blocks SMS and verified START preserves the app consent requir
   const start = newSid("SM");
   const nextStop = newSid("SM");
   const sample = first(must(await db.from("app_records").select("kind,status").eq("id",fixture.ids.otherRecord).single()));
-  const queueText = () => page.request.post("/api/message", {
-    data: { id: recordId, channel: "sms", subject: "Synthetic update", body: "Test only.", link: false },
+  const queueText = (link=false) => page.request.post("/api/message", {
+    data: { id: recordId, channel: "sms", subject: "Synthetic update", body: "Test only.", link },
   });
   const expectBlocked = async () => {
     const result = await queueText();
@@ -71,15 +71,23 @@ test("Twilio STOP blocks SMS and verified START preserves the app consent requir
     await receive(start, "START", { OptOutType: "START" });
     await expectBlocked();
     must(await db.from("app_records").update({ data:contactConsent(true) }).eq("id",customerId));
-    const queued = await queueText();
-    expect(queued.status(), await queued.text()).toBe(201);
+    const unconfirmed=await queueText(true);
+    expect(unconfirmed.status(),await unconfirmed.text()).toBe(409);
+    const person=first(must(await db.from("app_records").select("id,kind,title,version").eq("id",customerId).single()));
+    const confirmed=await page.request.post("/api/record",{data:{...person,data:{confirm_sms:true}}});
+    expect(confirmed.ok(),await confirmed.text()).toBeTruthy();
+    const queued=await queueText();
+    expect(queued.status(),await queued.text()).toBe(201);
+    const linked=await queueText(true);
+    expect(linked.status(),await linked.text()).toBe(201);
 
     await receive(nextStop, "OPTOUT");
     await receive(start, "START", { OptOutType: "START" });
     await expectBlocked();
     await processMessages();
-    const pendingText = first(must(await db.from("app_messages").select("status").eq("record_id",recordId).single()));
-    expect(pendingText.status).toBe("suppressed");
+    const pending=must(await db.from("app_messages").select("status").eq("record_id",recordId));
+    expect(pending?.length).toBe(2);
+    expect(pending?.every(message=>message.status==="suppressed")).toBe(true);
   } finally {
     must(await db.from("app_messages").delete().eq("record_id",recordId));
     must(await db.from("app_records").delete().eq("id",recordId));

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { ProposalTerms } from "./proposal-terms";
 import { definition } from "@/lib/definition";
 import type { AppDefinition, PaymentPurpose, PortalView } from "@/lib/model";
 import { stringValue } from "@/lib/model";
@@ -131,6 +132,10 @@ export function PublicPortal({token}:{token:string}) {
         </div> : null}
         {record.paymentNotice?<p className="notice" role="status">{record.paymentNotice}</p>:null}
         {record.signature ? <p className="notice">Accepted by {record.signature}.</p>:null}
+        {record.acceptedProposal?<details className="panel-gap"><summary>View accepted proposal</summary>
+          <ProposalTerms proposal={record.acceptedProposal.snapshot}/>
+          <p className="muted">Accepted {displayContractDate(record.acceptedProposal.signed_at,zone)}</p>
+        </details>:null}
         {record.status === "waitlisted" ? <p className="notice">You’re on the waitlist. The studio can move you into a spot when one opens.</p>:null}
       </article>
       {record.invoices?.length ? <section className="panel pad panel-gap"><h2>Booking invoices</h2>

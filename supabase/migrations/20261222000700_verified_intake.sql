@@ -65,8 +65,8 @@ begin
     select * into contact from public.app_records where kind='customer' and status='active'
       and lower(data->>'email')=p_contact->>'email'
       and data->>'identity_state' in ('verified','staff_confirmed')
-      and lower(data->>'identity_email')=p_contact->>'email'
-      order by created_at limit 1 for no key update;
+      and lower(data->>'identity_email')=p_contact->>'email' and (location_id is null or location_id=venue)
+      order by (location_id=venue) desc nulls last,created_at limit 1 for no key update;
   elsif p_row->>'kind'<>'inquiry' or p_offer is not null or p_proof is not null or cardinality(p_resources)>0 then
     raise exception 'STALE: Choose an available request type.';
   end if;
@@ -79,10 +79,7 @@ begin
         jsonb_build_object('email',p_contact->>'email','phone',p_contact->>'phone','sms_consent',false,'location',venue)||identity_data,venue)
       returning * into contact;
   end if;
-  if package_request then
-    perform public.app_validate_venue_rooms((p_row->>'id')::uuid,venue,p_resources,
-      coalesce((p_row->'data'->>'guests')::integer,0));
-  elsif jsonb_typeof(p_row->'data'->'requested_spaces')='array' and jsonb_array_length(p_row->'data'->'requested_spaces')>0 then
+  if not package_request and jsonb_typeof(p_row->'data'->'requested_spaces')='array' and jsonb_array_length(p_row->'data'->'requested_spaces')>0 then
     if jsonb_array_length(p_row->'data'->'requested_spaces')<>1 then raise exception 'SCHEDULE: Choose a published room.'; end if;
     perform id from public.app_records where id=(p_row->'data'->'requested_spaces'->>0)::uuid
       and kind='space' and status='active' and location_id=venue and data->>'public'='true'

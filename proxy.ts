@@ -8,7 +8,10 @@ export function proxy(request:NextRequest) {
   const appPage=publicPage || ["/workspace","/sign-in","/portal","/signing"].some(prefix=>
     path===prefix || path.startsWith(prefix+"/"));
   const origin=publicIndexOrigin();
-  const indexable=!!origin && publicPage && !request.nextUrl.search && request.nextUrl.origin===origin;
+  const canonicalHost=origin?new URL(origin).host:null;
+  const https=request.nextUrl.protocol==="https:" || request.headers.get("x-forwarded-proto")==="https";
+  const indexable=!!origin && publicPage && !request.nextUrl.search && https &&
+    (request.nextUrl.origin===origin || request.headers.get("host")===canonicalHost);
   const embed=path==="/embed";
   const headers=new Headers(request.headers);
   let policy="frame-ancestors 'none'";

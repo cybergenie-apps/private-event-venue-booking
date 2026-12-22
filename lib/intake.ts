@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
-import type { Intake, AppRecord, Profile, PublicOffer, PortalView, RecordData } from "./model";
+import type { Intake, AppRecord, Profile, ProposalAcceptance, PublicOffer, PortalView, RecordData } from "./model";
 import { labelFor, numberValue, stringValue } from "./model";
 import { admin, appOrigin, first, integrationsMode, must, type AdminClient } from "./database";
 import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById } from "./records";
@@ -244,11 +244,11 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   if (reviewed) data=reviewed.snapshot.data;
   data.timezone = row.data.timezone ?? null;
   data.payment_status = row.data.payment_status ?? null;
-  const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
-    .select("id,title,kind,status,amount_cents,data,customer_id,parent_id").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
-    .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
-  const signature=row.kind==="event" && ["accepted","confirmed","completed"].includes(row.status)
-    ? must(await db.rpc("app_current_proposal_signer",{p_record:row.id})) as string|null : null;
+  const invoices = row.kind==="event" && row.customer_id ? (must(await db.from("app_records")
+    .select("id,title,kind,status,amount_cents,data,customer_id,parent_id,location_id").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
+    .in("status",["open","overdue","paid"]).order("created_at"))??[]).filter(invoice=>invoice.location_id===row.location_id) as AppRecord[] : [];
+  const acceptedProposal=row.kind==="event" && ["accepted","confirmed","completed"].includes(row.status)
+    ? must(await db.rpc("app_current_proposal_acceptance",{p_record:row.id})) as ProposalAcceptance|null : null;
   const venueName=reviewed?.snapshot.venue??(row.location_id?await recordById(db,row.location_id)
     .then(location=>location.kind==="location"?location.title:null).catch(()=>null):null);
   const totals=row.kind==="event"?bookingInvoiceTotals(row,invoices):null;
@@ -263,7 +263,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
     id:row.id,kind:row.kind,title:row.title,status:expired ? "expired" : row.status,amount_cents:row.amount_cents,
     paid_cents:totals?.paid??numberValue(row.data.paid_cents),hold_until:row.hold_until,starts_at:row.starts_at,ends_at:row.ends_at,data,
-    signature:signature||undefined,venueName:venueName||undefined,
+    signature:acceptedProposal?.signed_name,acceptedProposal:acceptedProposal??undefined,venueName:venueName||undefined,
     canAccept:!expired && entity.guestAccept?.from === row.status &&
       (!row.data.valid_until || stringValue(row.data.valid_until) >= new Date().toISOString().slice(0,10)),
     canCancel:!expired && !!entity.guestCancel?.includes(row.status),

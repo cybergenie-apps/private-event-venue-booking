@@ -43,7 +43,9 @@ export async function recordDetails(profile:Profile,id:string) {
     document:must(await db.from("app_agreement_documents").select("digest,snapshot,issued_at").eq("agreement_id",row.id).maybeSingle()),
     signers:must(await db.from("app_venue_signers").select("signer_role,signed_name,signed_at,declined_at").eq("agreement_id",row.id)),
   }:undefined;
-  return {files,events,agreementHistory,messages:must(messageResult) as MessageRow[],
+  const proposalAcceptances=row.kind==="event"?must(await db.from("app_proposal_acceptances")
+    .select("signed_name,signed_at,digest,snapshot").eq("record_id",row.id).order("reviewed_version",{ascending:false})):undefined;
+  return {files,events,agreementHistory,proposalAcceptances,messages:must(messageResult) as MessageRow[],
     payments,creditsUsed:(must(creditResult) as unknown[]).length};
 }
 

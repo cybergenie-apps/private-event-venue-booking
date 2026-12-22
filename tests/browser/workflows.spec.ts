@@ -684,7 +684,7 @@ test("public intake retries preserve the original acknowledgement and notificati
   expect((await page.request.post("/api/intake",{data})).status()).toBe(409);
 });
 
-testWithGuest("package holds require the invited email and preserve returning contact details",async ({guest})=>{
+testWithGuest("package holds require the invited email and preserve returning contact details",async ({page,guest})=>{
   const {admin,first,must}=await import("../../lib/database");
   const db=admin();
   const email=uniqueEmail("verified");
@@ -739,6 +739,25 @@ testWithGuest("package holds require the invited email and preserve returning co
   expect(outcomes.filter(response=>response.ok())).toHaveLength(1);
   expect(outcomes.filter(response=>response.status()===409)).toHaveLength(1);
   expect(must(await db.from("app_intake").select("record_id").in("id",requests.map(input=>input.requestId)))).toHaveLength(1);
+  const wrongVenue=randomUUID(),crossEmail=uniqueEmail("other-venue");
+  must(await db.from("app_records").insert({id:wrongVenue,kind:"customer",title:"Verified at another venue",status:"active",
+    location_id:fixture.ids.remote,data:{email:crossEmail,identity_state:"verified",identity_email:crossEmail,location:fixture.ids.remote}}));
+  const crossInput={requestId:randomUUID(),mode:"package",offer:fixture.ids.offer,name:"Another venue guest",email:crossEmail,
+    data:{starts_at:new Date(Date.parse(nextStart)+86400000).toISOString(),ends_at:new Date(Date.parse(nextEnd)+86400000).toISOString(),guests:10}};
+  const challengeResponse=await guest.request.post("/api/intake",{data:crossInput});
+  expect(await challengeResponse.json()).toMatchObject({verification:"required"});
+  const crossCode=first(must(await db.from("app_messages").select("body").eq("challenge_id",crossInput.requestId).single())).body.match(/\b\d{6}\b/)![0];
+  const crossHold=await guest.request.post("/api/intake",{data:{...crossInput,verificationCode:crossCode}});
+  expect(crossHold.ok(),await crossHold.text()).toBeTruthy();
+  const crossId=(await crossHold.json()).id;
+  await signIn(page,fixture.scopedEmail);
+  const scopedWorkspace=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+  const crossEvent=scopedWorkspace.find(item=>item.id===crossId)!;
+  expect(crossEvent.customer_id).not.toBe(wrongVenue);
+  expect(scopedWorkspace.find(item=>item.id===crossEvent.customer_id)?.location_id).toBe(fixture.ids.site);
+  const updated=await page.request.post("/api/record",{data:{id:crossEvent.id,kind:crossEvent.kind,title:crossEvent.title,version:crossEvent.version,
+    data:{production:"Synthetic venue staff update"}}});
+  expect(updated.ok(),await updated.text()).toBeTruthy();
 
 });
 
@@ -884,4 +903,5 @@ test("refund acknowledgement survives a lost reply and a page reload",async ({pa
   const details=await (await page.request.get("/api/record?id="+invoice.id)).json();
   expect(details.payments[0].refunded).toBe(2500);
   expect(details.payments[0].refund_request).toBeUndefined();
+  await expect(dialog(page).getByRole("button",{name:/Pay invoice.*25\.00/})).toBeEnabled();
 });
