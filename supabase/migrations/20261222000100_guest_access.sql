@@ -4,7 +4,8 @@ alter table public.app_records add column guest_generation bigint not null defau
 alter table public.app_portal_links add column audience jsonb;
 alter table public.app_venue_signers add column audience jsonb;
 alter table public.app_messages add column audience jsonb,
-  add column portal_hash text, add column signer_hash text, add column signing_code_hash text;
+  add column portal_hash text, add column signer_hash text, add column signing_code_hash text,
+  add column recipient_expires_at timestamptz;
 
 update public.app_portal_links set expires_at=least(expires_at,now());
 update public.app_venue_signers set expires_at=least(expires_at,now()),code_hash=null,code_expires=null
@@ -35,15 +36,20 @@ declare
   booking public.app_records;
   contact public.app_records;
 begin
-  select * into item from public.app_records where id=p_record for update;
+  select * into item from public.app_records where id=p_record;
+  if item.id is null then return null; end if;
+  -- Batch receipts and agreement operations lock the event before its child documents.
+  if item.kind in ('invoice','agreement') then
+    select * into booking from public.app_records where id=item.parent_id and kind='event' for no key update;
+  end if;
+  select * into item from public.app_records where id=p_record for no key update;
   if item.id is null or item.customer_id is null or
     (p_signing and item.kind<>'agreement') or
-    (not p_signing and item.kind not in ('inquiry','event','invoice')) then return null; end if;
-  if item.kind in ('invoice','agreement') then
-    select * into booking from public.app_records where id=item.parent_id and kind='event' for update;
-    if booking.id is null or booking.customer_id is distinct from item.customer_id then return null; end if;
-  end if;
-  select * into contact from public.app_records where id=item.customer_id and kind='customer' and status='active' for update;
+    (not p_signing and item.kind not in ('inquiry','event','invoice')) or
+    (item.kind='invoice' and item.status not in ('open','overdue','paid')) then return null; end if;
+  if item.kind in ('invoice','agreement') and (booking.id is null or booking.id is distinct from item.parent_id or
+    booking.customer_id is distinct from item.customer_id) then return null; end if;
+  select * into contact from public.app_records where id=item.customer_id and kind='customer' and status='active' for no key update;
   if contact.id is null then return null; end if;
   return jsonb_build_object('record',item.id,'generation',item.guest_generation,
     'customer',contact.id,'contact_generation',contact.guest_generation,

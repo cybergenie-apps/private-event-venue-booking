@@ -2,7 +2,7 @@ import { createHmac,randomInt } from "node:crypto";
 import { z } from "zod";
 import { admin,appOrigin,must } from "./database";
 import { newToken,tokenHash } from "./intake";
-import type { AppRecord,Profile } from "./model";
+import type { Profile } from "./model";
 import { stringValue } from "./model";
 import { assertOperator,assertReader,recordById } from "./records";
 import { AppError,parse,uuid } from "./validation";
@@ -44,26 +44,11 @@ export async function sendVenueAgreement(profile:Profile,input:unknown) {
   }));
 }
 
-async function signer(token:string) {
-  const db=admin();
-  const data=must(await db.rpc("app_signer_current",{p_token:tokenHash(token)}));
-  if (!data?.agreement_id || Date.parse(data.expires_at)<=Date.now()) throw new AppError("This signing link is no longer available.",404);
-  return {db,data};
-}
-
 export async function viewVenueAgreement(value:unknown) {
   const token=parse(signedToken,value);
-  const {db,data}=await signer(token);
-  const item=await recordById(db,data.agreement_id) as AppRecord;
-  if (item.kind!=="agreement" || item.status==="void") throw new AppError("This signing link is unavailable.",404);
-  const document=must(await db.from("app_agreement_documents").select("digest,snapshot").eq("agreement_id",item.id).maybeSingle());
-  if (!document) throw new AppError("Ask the venue for a current agreement.",409);
-  const {snapshot}=document;
-  return {title:snapshot.title,status:item.status,terms:snapshot.terms,
-    summary:snapshot.summary,kind:snapshot.type,digest:document.digest,
-    number:stringValue(item.data.document_number),role:data.signer_role,signed:data.signed_name,declined:!!data.declined_at,
-    schedule:{start:snapshot.target.starts_at,end:snapshot.target.ends_at,zone:snapshot.target.timezone,rooms:snapshot.rooms},
-    application:stringValue(item.data.application_status)};
+  const document=must(await admin().rpc("app_view_agreement",{p_token:tokenHash(token)}));
+  if (!document) throw new AppError("This signing link is no longer available. Ask the venue for a current agreement.",404);
+  return document;
 }
 
 export async function venueSigningAction(input:unknown) {

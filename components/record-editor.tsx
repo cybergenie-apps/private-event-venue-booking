@@ -149,7 +149,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   const related = id ? records.filter((row)=>row.parent_id===id || row.data.asset===id || row.data.plan===id ||
     row.data.preventive===id || record?.kind==="customer"&&row.customer_id===id).slice(0,25) : [];
   const tabs = ["details", ...(id ? ["activity"] : []),
-    ...(id && operator && entity.section==="operations" && entity.key!=="task" ? ["customer"] : []),
+    ...(id && operator && ["inquiry","event","invoice"].includes(entity.key) ? ["customer"] : []),
     ...(id && operator && entity.key==="event" ? ["event_tasks"] : [])];
 
   return <dialog className="record-dialog" ref={dialog} aria-labelledby="record-heading" onCancel={(event)=>{event.preventDefault();onClose();}}>

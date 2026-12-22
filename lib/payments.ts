@@ -2,7 +2,7 @@ import Stripe from "stripe";
 import type { AppRecord, Charge, PaymentPurpose, Profile } from "./model";
 import { admin, appOrigin, first, integrationsMode, must } from "./database";
 import { allowedPayments } from "./payment-rules";
-import { assertManager, assertReader, entityFor, recordById } from "./records";
+import { assertCustomerRecord, assertManager, assertReader, entityFor, recordById } from "./records";
 import { AppError } from "./validation";
 import { portalRecord,tokenHash } from "./intake";
 
@@ -28,6 +28,7 @@ async function authorizedRecord(id: string | undefined, token: string | undefine
   if (!id || !profile) throw new AppError("Open a customer link or sign in.",401);
   const target = await recordById(db,id);
   assertReader(profile,target);
+  await assertCustomerRecord(db,profile,target);
   if (profile.role === "vendor") throw new AppError("Vendors cannot collect payments.",403);
   return target;
 }

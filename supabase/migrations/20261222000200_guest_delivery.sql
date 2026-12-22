@@ -21,14 +21,16 @@ begin
   if scope is null or item.version<>p_version or recipient is null or recipient='' or recipient<>p_fields->>'recipient' then
     raise exception 'STALE: Refresh the customer and try again.';
   end if;
-  insert into public.app_messages(record_id,channel,recipient,subject,body,due_at,dedup_key,invoice_due,expected_hold,audience,portal_hash)
+  insert into public.app_messages(record_id,channel,recipient,subject,body,due_at,dedup_key,invoice_due,expected_hold,audience,portal_hash,recipient_expires_at)
     values(item.id,p_fields->>'channel',recipient,p_fields->>'subject',p_fields->>'body',
-      coalesce((p_fields->>'due_at')::timestamptz,now()),p_fields->>'dedup_key',
-      (p_fields->>'invoice_due')::date,(p_fields->>'expected_hold')::timestamptz,scope,p_hash)
+      coalesce((p_fields->>'due_at')::timestamptz,now()),case when p_fields->>'dedup_key' is not null
+        then (p_fields->>'dedup_key')||':'||encode(sha256(convert_to(scope::text,'UTF8')),'hex') end,
+      (p_fields->>'invoice_due')::date,(p_fields->>'expected_hold')::timestamptz,scope,p_hash,
+      coalesce((p_fields->>'due_at')::timestamptz,now())+interval '1 day')
     on conflict(dedup_key) do nothing;
   if found and p_hash is not null then
     insert into public.app_portal_links(token_hash,record_id,expires_at,audience)
-      values(p_hash,item.id,now()+interval '30 days',scope);
+      values(p_hash,item.id,greatest(now(),coalesce((p_fields->>'due_at')::timestamptz,now()))+interval '30 days',scope);
   end if;
 end;
 $$;
@@ -64,7 +66,7 @@ declare
   person public.app_records;
 begin
   select * into job from public.app_messages where id=p_message;
-  if job.id is null or job.status<>'sending' then return false; end if;
+  if job.id is null or job.status<>'sending' or job.recipient_expires_at<=now() then return false; end if;
   if job.signer_hash is not null then
     invitation:=public.app_signer_current(job.signer_hash);
     return coalesce(invitation.agreement_id=job.record_id and invitation.email=job.recipient and
@@ -95,14 +97,14 @@ declare
   scope jsonb;
   person public.app_records;
 begin
-  select * into item from public.app_records where id=p_agreement and kind='agreement' for update;
+  scope:=public.app_guest_audience(p_agreement,true);
+  select * into item from public.app_records where id=p_agreement and kind='agreement';
   if item.id is null or item.version<>p_version or item.status not in ('draft','out_for_signature') then
     raise exception 'STALE: The agreement changed. Refresh and try again.';
   end if;
   if item.data ? 'document_hash' and item.data->>'document_hash' is distinct from p_digest then
     raise exception 'SCHEDULE: The terms have already been issued.';
   end if;
-  scope:=public.app_guest_audience(item.id,true);
   if scope is null then raise exception 'ACCESS: Confirm the event and customer before sending.'; end if;
   if exists(select 1 from public.app_venue_signers where agreement_id=item.id and signed_at is not null
       and audience is distinct from scope) then
@@ -163,10 +165,9 @@ declare
   applied text:='ready';
   failure text;
 begin
-  select * into signer from public.app_venue_signers where token_hash=p_token;
-  if signer.agreement_id is null then return 'invalid'; end if;
-  select * into item from public.app_records where id=signer.agreement_id for update;
   signer:=public.app_signer_current(p_token);
+  if signer.agreement_id is null then return 'invalid'; end if;
+  select * into item from public.app_records where id=signer.agreement_id;
   if signer.agreement_id is null or signer.expires_at<=now() or signer.attempts>=5 or signer.signed_at is not null
     or signer.declined_at is not null or item.status<>'out_for_signature' or signer.code_expires is null or signer.code_expires<=now()
     or signer.code_hash is distinct from p_proof then

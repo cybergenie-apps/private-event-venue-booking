@@ -62,9 +62,10 @@ export async function processVenueInvoices() {
     const offsets=stringValue(row.data.reminder_offsets || "0,7").split(/[\s,]+/).filter(Boolean).map(Number);
     const step=offsets.filter(offset=>offset<=days).sort((a,b)=>b-a)[0];
     if (step==null || row.data.send_reminders!==true) continue;
-    await queueMessage(row,{channel:"email",subject:row.title+" is "+(days===0?"due today":"past due"),
+    try { await queueMessage(row,{channel:"email",subject:row.title+" is "+(days===0?"due today":"past due"),
       body:"The invoice for your venue booking still has a balance. Open the invoice for details and payment.",link:true,
-      invoiceDue:due,dedup:"venue-invoice:"+row.id+":"+due+":"+step});
+      invoiceDue:due,dedup:"venue-invoice:"+row.id+":"+due+":"+step}); }
+    catch(error) { if (!(error instanceof AppError && ["STALE","ACCESS"].includes(error.code))) throw error; }
   }
   return issued;
 }

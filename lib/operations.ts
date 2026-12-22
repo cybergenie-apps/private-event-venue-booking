@@ -5,7 +5,7 @@ import { admin, first, integrationsMode, must } from "./database";
 import type { AppRecord, Charge, EventRow, FileRow, MessageRow, Profile, RecordDraft } from "./model";
 import { canView, isOperator, stringValue } from "./model";
 import { createPortalLink, portalRecord, portalView } from "./intake";
-import { assertManager, assertOperator, assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
+import { assertCustomerRecord, assertManager, assertOperator, assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
 import { AppError, draftSchema, fieldToDraft, parse } from "./validation";
 import { csvCell, readCsv } from "./csv";
 import { queueMessage, queueUpdate } from "./messages";
@@ -21,7 +21,10 @@ export async function recordDetails(profile:Profile,id:string) {
   assertReader(profile,row);
   const files = must(await db.from("app_files").select("id,filename,mime,created_at")
     .eq("record_id",id).order("created_at",{ascending:false}).limit(30)) as FileRow[];
-  if (profile.role === "customer") return {view:await portalView(db,row),files:[],events:[],messages:[],payments:[]};
+  if (profile.role === "customer") {
+    await assertCustomerRecord(db,profile,row);
+    return {view:await portalView(db,row),files:[],events:[],messages:[],payments:[]};
+  }
   let eventQuery = db.from("app_events").select("id,actor_id,type,detail,created_at").eq("record_id",id);
   if (profile.role === "vendor") eventQuery = eventQuery.in("type",["created","status_changed","updated"]);
   const events = must(await eventQuery.order("id",{ascending:false}).limit(30)) as EventRow[];

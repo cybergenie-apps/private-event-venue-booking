@@ -50,11 +50,11 @@ declare
   snapshot jsonb;
   digest text;
 begin
-  select * into item from public.app_records where id=p_agreement and kind='agreement' for update;
+  scope:=public.app_guest_audience(p_agreement,true);
+  select * into item from public.app_records where id=p_agreement and kind='agreement';
   if item.id is null or item.version<>p_version or item.status not in ('draft','out_for_signature') then
     raise exception 'STALE: The agreement changed. Refresh and try again.';
   end if;
-  scope:=public.app_guest_audience(item.id,true);
   if scope is null then raise exception 'ACCESS: Confirm the event and customer before sending.'; end if;
   snapshot:=public.app_agreement_snapshot(item.id);
   digest:=encode(sha256(convert_to(snapshot::text,'UTF8')),'hex');
@@ -112,10 +112,9 @@ declare
   failure text;
   document public.app_agreement_documents;
 begin
-  select * into signer from public.app_venue_signers where token_hash=p_token;
-  if signer.agreement_id is null then return 'invalid'; end if;
-  select * into item from public.app_records where id=signer.agreement_id for update;
   signer:=public.app_signer_current(p_token);
+  if signer.agreement_id is null then return 'invalid'; end if;
+  select * into item from public.app_records where id=signer.agreement_id;
   if signer.agreement_id is null or signer.expires_at<=now() or signer.attempts>=5 or signer.signed_at is not null
     or signer.declined_at is not null or item.status<>'out_for_signature' or signer.code_expires is null or signer.code_expires<=now()
     or signer.code_hash is distinct from p_proof then
@@ -178,3 +177,26 @@ grant execute on function public.app_finish_venue_signing(text,text,text,boolean
 
 revoke all on function public.app_send_venue_agreement(uuid,uuid,integer,jsonb) from public,anon,authenticated;
 grant execute on function public.app_send_venue_agreement(uuid,uuid,integer,jsonb) to service_role;
+
+create function public.app_view_agreement(p_token text) returns jsonb
+language plpgsql set search_path=public,pg_catalog as $$
+declare
+  invitation public.app_venue_signers;
+  item public.app_records;
+  document public.app_agreement_documents;
+begin
+  invitation:=public.app_signer_current(p_token);
+  if invitation.agreement_id is null then return null; end if;
+  select * into item from public.app_records where id=invitation.agreement_id;
+  select * into document from public.app_agreement_documents where agreement_id=item.id;
+  if document.agreement_id is null then return null; end if;
+  return jsonb_build_object('title',document.snapshot->>'title','status',item.status,'terms',document.snapshot->>'terms',
+    'summary',document.snapshot->>'summary','kind',document.snapshot->>'type','digest',document.digest,
+    'number',item.data->>'document_number','role',invitation.signer_role,'signed',invitation.signed_name,
+    'declined',invitation.declined_at is not null,'application',item.data->>'application_status',
+    'schedule',jsonb_build_object('start',document.snapshot->'target'->'starts_at','end',document.snapshot->'target'->'ends_at',
+      'zone',document.snapshot->'target'->'timezone','rooms',document.snapshot->'rooms'));
+end;
+$$;
+revoke all on function public.app_view_agreement(text) from public,anon,authenticated;
+grant execute on function public.app_view_agreement(text) to service_role;

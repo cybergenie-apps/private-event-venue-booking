@@ -359,18 +359,29 @@ export async function saveRecord(draft: RecordDraft, profile: Profile) {
   return writePrepared(db,prepared,profile);
 }
 
+export async function assertCustomerRecord(db:AdminClient,profile:Profile,row:AppRecord) {
+  if (profile.role!=="customer" || row.kind==="customer" && row.id===profile.customer_id) return;
+  const scope=must(await db.rpc("app_guest_audience",{p_record:row.id}));
+  if (!scope || scope.customer!==profile.customer_id) throw new AppError("This record could not be found.",404,"NOT_FOUND");
+}
+
 export async function listWorkspace(profile: Profile) {
   const db = admin();
   let query = db.from("app_records").select("*").order("created_at",{ascending:false}).limit(1000);
   if (profile.role === "vendor") query = query.eq("assignee_id",profile.id);
   if (profile.role === "customer") {
     if (!profile.customer_id) return [];
-    query = query.neq("kind","task").or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
+    query = query.in("kind",["customer","inquiry","event","invoice"]).or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
   }
   if (profile.role === "staff" && profile.location_id) {
     query = query.or("location_id.eq." + profile.location_id + ",id.eq." + profile.location_id);
   }
-  const rows = must(await query) as AppRecord[];
+  let rows = must(await query) as AppRecord[];
+  if (profile.role==="customer") {
+    const eventIds=new Set(rows.filter(row=>row.kind==="event").map(row=>row.id));
+    rows=rows.filter(row=>row.kind!=="invoice" || !!row.parent_id && eventIds.has(row.parent_id) &&
+      ["open","overdue","paid"].includes(row.status));
+  }
   return rows.map((row) => visibleRecord(profile,row));
 }
 
@@ -380,7 +391,9 @@ export function visibleRecord(profile: Profile,row:AppRecord):AppRecord {
     ...entityFor(row.kind).expose ?? [],"entry_notes","availability","resolution","timezone",
   ]) : new Set([...entityFor(row.kind).expose ?? [],"payment_status","paid_cents","timezone"]);
   if (row.kind === "customer") fields.add("email");
-  return {...row, data:Object.fromEntries(Object.entries(row.data).filter(([key]) => fields.has(key)))};
+  const visible={...row,data:Object.fromEntries(Object.entries(row.data).filter(([key]) => fields.has(key)))};
+  delete visible.guest_generation;
+  return visible;
 }
 
 export function draftFor(entity: Entity, kind: string, data: Record<string, FieldValue>, title: string): RecordDraft {

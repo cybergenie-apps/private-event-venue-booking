@@ -28,6 +28,7 @@ export type AppRecord = {
   hold_until: string | null;
   amount_cents: number;
   version: number;
+  guest_generation?:number;
   created_at: string;
   updated_at: string;
 };
