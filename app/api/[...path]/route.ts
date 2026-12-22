@@ -226,8 +226,8 @@ async function handlePost(request:Request, path:string[]) {
     case "payments/offline": return appResponse(await offlinePayment(input,profile),201);
     case "payments/offline/reverse": return appResponse(await reverseOfflinePayment(input,profile));
     case "payments/refund": {
-      const body = parse(z.object({id:uuid,payment:uuid,amount:z.number().int().positive().optional()}),input);
-      return appResponse(await refundPayment(await recordById(admin(),body.id),body.payment,body.amount,profile));
+      const body = parse(z.object({id:uuid,payment:uuid,request:uuid,amount:z.number().int().positive().optional()}),input);
+      return appResponse(await refundPayment(await recordById(admin(),body.id),body.payment,body.request,body.amount,profile));
     }
     case "outbox/run": {
       assertOperator(profile);

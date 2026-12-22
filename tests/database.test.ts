@@ -292,3 +292,22 @@ try {
   }
   console.log("✓ Reordered Stripe refunds, mixed ledger and invoice aging");
 }
+
+{
+  const id=randomUUID(), payment=randomUUID(), request=randomUUID(), intent="pi_fixture_"+payment;
+  must(await db.from("app_records").insert({id,kind:"invoice",status:"paid",title:"Synthetic refund request",amount_cents:10000}));
+  must(await db.from("app_payments").insert({id:payment,record_id:id,purpose:"invoice",amount:10000,currency:"usd",
+    status:"paid",paid_at:new Date().toISOString(),received_amount:10000,provider_intent:intent}));
+  const prepare=(key:string,amount:number)=>db.rpc("app_prepare_refund",{p_actor:ownerId,p_record:id,p_payment:payment,p_key:key,p_requested:amount});
+  const firstRequest=first(must(await prepare(request,2500)));
+  assert.equal(firstRequest.amount,2500);
+  assert.equal(first(must(await prepare(request,2500))).id,request);
+  assert.ok((await prepare(request,1000)).error);
+  assert.ok((await prepare(randomUUID(),2500)).error);
+  must(await db.rpc("app_apply_payment",{p_event_id:"evt_fixture_"+request,p_payment:payment,p_category:"refund",p_amount:2500,
+    p_currency:"usd",p_checkout:null,p_intent:intent,p_subscription:null}));
+  const retry=first(must(await prepare(request,2500)));
+  assert.equal(retry.status,"settled");assert.equal(retry.amount,2500);
+  assert.equal(first(must(await db.from("app_payments").select("refunded").eq("id",payment).single())).refunded,2500);
+  console.log("✓ Durable refund operation and replay after the provider callback");
+}

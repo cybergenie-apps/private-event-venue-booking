@@ -29,13 +29,16 @@ export async function recordDetails(profile:Profile,id:string) {
   if (profile.role === "vendor") eventQuery = eventQuery.in("type",["created","status_changed","updated"]);
   const events = must(await eventQuery.order("id",{ascending:false}).limit(30)) as EventRow[];
   if (profile.role === "vendor") return {files,events,messages:[],payments:[]};
-  const [messageResult,paymentResult,creditResult] = await Promise.all([
+  const [messageResult,paymentResult,creditResult,batchResult] = await Promise.all([
     db.from("app_messages").select("*").eq("record_id",id).eq("private_message",false).order("created_at",{ascending:false}).limit(20),
     db.from("app_payments").select("*").eq("record_id",id).order("created_at",{ascending:false}).limit(20),
     db.from("app_credit_uses").select("pass_id").eq("pass_id",id).eq("cycle",row.data.credit_cycle ?? 0),
+    db.from("app_venue_receipt_items").select("payment_id,receipt_id").eq("invoice_id",id),
   ]);
+  const batches=new Map((must(batchResult)??[]).map(item=>[item.payment_id,item.receipt_id]));
+  const payments=(must(paymentResult) as Charge[]).map(payment=>({...payment,batch_receipt_id:batches.get(payment.id)}));
   return {files,events,messages:must(messageResult) as MessageRow[],
-    payments:must(paymentResult) as Charge[],creditsUsed:(must(creditResult) as unknown[]).length};
+    payments,creditsUsed:(must(creditResult) as unknown[]).length};
 }
 
 export async function teamDirectory(profile:Profile) {

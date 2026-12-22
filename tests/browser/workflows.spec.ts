@@ -420,9 +420,11 @@ test("one venue receipt allocates to two invoices and reverses as one entry",asy
   expect(replay.ok(),await replay.text()).toBeTruthy();
   for(const invoice of invoices) {
     const details=await page.request.get("/api/record?id="+invoice.id);
-    const allocated=(await details.json()).payments as {amount:number;status:string}[];
+    const allocated=(await details.json()).payments as {id:string;amount:number;status:string;batch_receipt_id:string}[];
     expect(allocated).toHaveLength(1);
-    expect(allocated[0]).toMatchObject({amount:4000,status:"paid"});
+    expect(allocated[0]).toMatchObject({amount:4000,status:"paid",batch_receipt_id:receipt});
+    const single=await page.request.post("/api/payments/offline/reverse",{data:{id:invoice.id,payment:allocated[0].id,reason:"Synthetic reversal"}});
+    expect(single.status()).toBe(409);
   }
   const reversed=await page.request.post("/api/venue/receipts",{data:{action:"reverse",event:fixture.ids.primary,receipt,reason:"Correct the demo entry"}});
   expect(reversed.ok(),await reversed.text()).toBeTruthy();

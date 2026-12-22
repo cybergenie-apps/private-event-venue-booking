@@ -46,6 +46,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   const [share,setShare] = useState("");
   const [checkout,setCheckout] = useState<Checkout|null>(null);
   const [refund,setRefund] = useState("");
+  const unsentRefunds=useRef(new Map<string,{request:string;amount:string}>());
   const [priceItem,setPriceItem] = useState("");
   const [billingAction,setBillingAction] = useState<"pause"|"resume"|"cancel"|null>(null);
   const [refundAmount,setRefundAmount] = useState("");
@@ -121,13 +122,31 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   async function upload(file:File) {
     await run(async () => {await sendFile(file,{id});await updateDetails();setNotice("Attachment added.");});
   }
+  function refundStorageKey(payment:string) {return "venue-refund:"+payment;}
+  function openRefund(payment:string) {
+    setRefund(payment);setRefundAmount(unsentRefunds.current.get(payment)?.amount??"");
+    try {
+      const pending=JSON.parse(sessionStorage.getItem(refundStorageKey(payment))??"null") as {amount:string}|null;
+      if (pending) setRefundAmount(pending.amount);
+    } catch { /* Session storage can be disabled by the browser. */ }
+  }
   async function requestRefund(event:FormEvent) {
     event.preventDefault();
     await run(async () => {
       const amount = refundAmount ? Math.round(Number(refundAmount)*100) : undefined;
-      const result = await requestJson<{status:string}>("payments/refund",{id,payment:refund,amount});
+      const storageKey=refundStorageKey(refund);
+      let operation=unsentRefunds.current.get(refund)??null;
+      try { operation=JSON.parse(sessionStorage.getItem(storageKey)??"null")??operation; } catch { /* Storage unavailable. */ }
+      if (operation && operation.amount!==refundAmount) throw new Error("Retry the original refund amount to check its status.");
+      operation??={request:crypto.randomUUID(),amount:refundAmount};
+      unsentRefunds.current.set(refund,operation);
+      try { sessionStorage.setItem(storageKey,JSON.stringify(operation)); } catch { /* Storage unavailable. */ }
+      const result=await requestJson<{status:string}>("payments/refund",{id,payment:refund,request:operation.request,amount});
+      unsentRefunds.current.delete(refund);
+      try { sessionStorage.removeItem(storageKey); } catch { /* Storage unavailable. */ }
       setRefund("");setRefundAmount("");await updateDetails();await reload();
-      setNotice(result.status === "requested" ? "Refund requested. The provider event will update the balance." : "Refund recorded.");
+      setNotice(result.status==="requested" ? "Refund requested. The provider event will update the balance." :
+        result.status==="failed"?"The provider did not complete the refund.":"Refund recorded.");
     });
   }
   async function manageBilling() {
@@ -278,7 +297,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
             <span>{labelFor(item.purpose)} · {Money(item.amount)}{item.refunded ? " · refunded "+Money(item.refunded):""}</span>
             <Status value={item.status}/>
             {["owner","manager"].includes(profile.role) && ["paid","issue"].includes(item.status) && (item.tender ?? "stripe")==="stripe" && item.provider_intent && item.refunded<item.amount ?
-              <button className="button small subtle" onClick={()=>{setRefund(item.id);setRefundAmount("");}}>Refund</button>:null}
+              <button className="button small subtle" onClick={()=>openRefund(item.id)}>Refund</button>:null}
           </li>)}</ul>:null}
           {subscribed && record.kind==="pass" && record.status!=="ended" && ["owner","manager"].includes(profile.role) ? <div className="actions">
             {record.status==="active" ? <button type="button" className="button subtle" disabled={busy} onClick={()=>setBillingAction("pause")}>Pause billing</button>:null}

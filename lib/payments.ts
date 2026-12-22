@@ -3,7 +3,7 @@ import type { AppRecord, Charge, PaymentPurpose, Profile } from "./model";
 import { admin, appOrigin, first, integrationsMode, must } from "./database";
 import { allowedPayments } from "./payment-rules";
 import { assertCustomerRecord, assertManager, assertReader, entityFor, recordById } from "./records";
-import { AppError } from "./validation";
+import { AppError,uuid } from "./validation";
 import { portalRecord,tokenHash } from "./intake";
 
 function stripeClient() {
@@ -126,6 +126,14 @@ export async function handleStripeWebhook(raw: string, signature: string, guestT
     return applyPaymentEvent(event.id,{...empty,payment:null,category:"refund",amount:charge.amount_refunded,
       currency:charge.currency,intent});
   }
+  if (["refund.created","refund.updated","refund.failed"].includes(event.type)) {
+    const refund=event.data.object as Stripe.Refund;
+    const operation=refund.metadata?.refund_request;
+    const intent=identifier(refund.payment_intent);
+    if (!operation || !uuid.safeParse(operation).success || !intent) return "ignored";
+    return must(await admin().rpc("app_record_refund_result",{p_key:operation,p_provider:refund.id,p_intent:intent,
+      p_amount:refund.amount,p_status:refund.status??"pending"}));
+  }
   if (event.type === "invoice.paid" || event.type === "invoice.payment_failed") {
     const invoice = event.data.object;
     const details = invoice.parent?.subscription_details;
@@ -161,32 +169,34 @@ export async function completeDemoPayment(input: {payment:string;id?:string;toke
   return {result:await handleStripeWebhook(raw,signature,input.token)};
 }
 
-export async function refundPayment(record: AppRecord,paymentId:string,requested:number | undefined,profile:Profile) {
+type RefundRequest={id:string;amount:number;base_refunded:number;provider_intent:string;status:"pending"|"requested"|"settled"|"failed"};
+export async function refundPayment(record:AppRecord,paymentId:string,requestId:string,requested:number|undefined,profile:Profile) {
   assertManager(profile);
   assertReader(profile,record);
-  const db = admin();
-  const charge = first(must(await db.from("app_payments").select("*").eq("id",paymentId)
-    .eq("record_id",record.id).maybeSingle()) as Charge|null);
-  const remainder = charge.amount - charge.refunded;
-  const amount = requested ?? remainder;
-  if (!charge.provider_intent || !["paid","issue"].includes(charge.status) || amount < 1 || amount > remainder) {
-    throw new AppError("This payment cannot be refunded for that amount.",409);
+  const mode=integrationsMode();
+  if (mode==="disabled") throw new AppError("Payments are disabled.",503);
+  const db=admin();
+  const operation=first(must(await db.rpc("app_prepare_refund",{
+    p_actor:profile.id,p_record:record.id,p_payment:paymentId,p_key:requestId,p_requested:requested??null,
+  })) as RefundRequest|RefundRequest[]);
+  if (operation.status!=="pending") return {status:operation.status};
+  if (mode==="demo") {
+    const raw=JSON.stringify({id:"evt_refund_"+operation.id,type:"charge.refunded",
+      data:{object:{amount_refunded:operation.base_refunded+operation.amount,currency:"usd",payment_intent:operation.provider_intent}}});
+    const signature=stripeClient().webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret()});
+    await handleStripeWebhook(raw,signature);
+    const stored=first(must(await db.from("app_refund_requests").select("status").eq("id",operation.id).single()));
+    if (stored.status!=="settled") throw new AppError("The refund needs reconciliation.",409,"PAYMENT");
+    return {status:stored.status};
   }
-  const mode = integrationsMode();
-  if (mode === "demo") {
-    const raw = JSON.stringify({id:"evt_refund_"+charge.id+"_"+(charge.refunded+amount),type:"charge.refunded",
-      data:{object:{amount_refunded:charge.refunded+amount,currency:charge.currency,payment_intent:charge.provider_intent}}});
-    const signature = stripeClient().webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret()});
-    return {status:await handleStripeWebhook(raw,signature)};
-  }
-  if (mode !== "live") throw new AppError("Payments are disabled.",503);
-  const stripe = stripeClient();
-  const refund = await stripe.refunds.create({payment_intent:charge.provider_intent,amount},{
-    idempotencyKey:"cybergenie-refund-"+charge.id+"-"+charge.refunded+"-"+amount,
-  }).catch(() => { throw new AppError("Stripe could not start the refund.",502,"PROVIDER"); });
-  must(await db.from("app_events").insert({record_id:record.id,actor_id:profile.id,type:"refund_requested",
-    detail:{amount,provider_status:refund.status}}));
-  return {status:"requested"};
+  const refund=await stripeClient().refunds.create({payment_intent:operation.provider_intent,amount:operation.amount,
+    metadata:{refund_request:operation.id}},{idempotencyKey:"cybergenie-refund-"+operation.id}).catch(()=>{
+    throw new AppError("Stripe could not confirm the refund. Retry this same request.",502,"PROVIDER");
+  });
+  const result=must(await db.rpc("app_record_refund_result",{p_key:operation.id,p_provider:refund.id,
+    p_intent:operation.provider_intent,p_amount:operation.amount,p_status:refund.status??"pending"}));
+  if (result==="unmatched") throw new AppError("The refund needs reconciliation.",409,"PAYMENT");
+  return {status:result};
 }
 
 

@@ -82,6 +82,8 @@ export type Charge = {
   provider_subscription: string | null;
   checkout_url: string | null;
   refunded: number;
+  batch_receipt_id?:string;
+  received_amount?:number|null;
   tender?: "stripe"|"cash"|"check"|"bank"|"other";
   reference?: string | null;
   created_at: string;

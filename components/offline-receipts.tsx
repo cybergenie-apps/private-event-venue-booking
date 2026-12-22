@@ -51,7 +51,8 @@ export function OfflineReceipts({record,payments,zone,canCollect,onSaved}:{
     {receipts.length ? <ul className="payment-list">{receipts.map(payment => <li key={payment.id}>
       <div><strong>{Money(payment.amount)} · {payment.tender}</strong>
         <small>{displayDate(payment.paid_at,zone,false)}{payment.reference ? " · "+payment.reference:""}</small></div>
-      {payment.status === "refunded" ? <span>Reversed</span> : <button type="button" className="button subtle small"
+      {payment.status === "refunded" ? <span>Reversed</span> : payment.batch_receipt_id?
+        <span className="muted">Allocated receipt · reverse from event Customer tools</span> : <button type="button" className="button subtle small"
         onClick={() => setReversing(payment.id)}>Reverse</button>}
     </li>)}</ul>:null}
     {reversing ? <form className="form-grid panel-gap" onSubmit={event => update(event,reversing)}>
