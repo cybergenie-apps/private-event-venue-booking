@@ -172,10 +172,12 @@ test("Twilio consent uses the verified inbound Message resource time", async (t)
 });
 
 test("booking totals distinguish booking invoices, extras and amounts not yet invoiced",()=>{
-  const event={id:"event",kind:"event",status:"accepted",customer_id:"customer",amount_cents:10000,data:{}} as AppRecord;
+  const event:AppRecord={id:"event",kind:"event",status:"accepted",title:"Synthetic booking",
+    customer_id:"customer",location_id:null,assignee_id:null,parent_id:null,amount_cents:10000,data:{},
+    starts_at:null,ends_at:null,hold_until:null,version:1,created_at:"",updated_at:""};
   const invoice=(stage:string,amount:number,paid:number,customer=event.customer_id,status="open")=>({
-    kind:"invoice",parent_id:event.id,customer_id:customer,amount_cents:amount,status,data:{invoice_stage:stage,paid_cents:paid},
-  } as AppRecord);
+    ...event,id:"invoice",kind:"invoice",parent_id:event.id,customer_id:customer,amount_cents:amount,status,data:{invoice_stage:stage,paid_cents:paid},
+  });
   const deposit=invoice("deposit",3000,2000);
   assert.deepEqual(bookingInvoiceTotals(event,[deposit,invoice("installment",3000,1000),invoice("extra",1000,250),
     invoice("balance",5000,5000,"other"),invoice("deposit",5000,0,event.customer_id,"void")]),
