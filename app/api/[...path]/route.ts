@@ -149,11 +149,12 @@ async function handlePost(request:Request, path:string[]) {
   }
   if (action === "portal") {
     const body = parse(z.object({token,command:z.enum(["accept","cancel","waiver","message"]),
-      text:z.string().trim().max(1500).default("")}),input);
+      text:z.string().trim().max(1500).default(""),review:z.object({version:z.number().int().positive(),
+        digest:z.string().regex(/^[0-9a-f]{64}$/),consent:z.boolean()}).optional()}),input);
     if (["accept","waiver"].includes(body.command) && (body.text.length < 2 || body.text.length > 120)) {
       throw new AppError("Enter your full name to sign.");
     }
-    return appResponse(await portalAction(body.token,body.command,body.text));
+    return appResponse(await portalAction(body.token,body.command,body.text,body.review));
   }
   if (action === "payments/start") {
     const body = parse(checkoutSchema,input);

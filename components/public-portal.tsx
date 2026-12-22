@@ -33,14 +33,24 @@ export function PublicPortal({token}:{token:string}) {
   const entity = app.entities.find((entry) => entry.key === record?.kind);
   const zone = stringValue(record?.data.timezone) || "America/Los_Angeles";
   const lines = lineItems(record?.data.line_items);
-  async function update(event:FormEvent) {
+  async function update(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const consent=new FormData(event.currentTarget).get("consent")==="on";
     setBusy(true);setError("");setNotice("");
     try {
-      const result = await requestJson<{message:string}>("portal",{token,command,text:formText});
+      const result = await requestJson<{message:string}>("portal",{token,command,text:formText,
+        review:record?.review?{...record.review,consent}:undefined});
       setView(await requestJson<PortalView>(route));
       setNotice(result.message);setCommand(null);setFormText("");
-    } catch(error) { setError(messageOf(error)); }
+    } catch(error) {
+      setError(messageOf(error));
+      if (command==="accept") {
+        setCommand(null);
+        setFormText("");
+        try { setView(await requestJson<PortalView>(route)); }
+        catch { setView(null); }
+      }
+    }
     finally {setBusy(false);}
   }
   async function openInvoice(id:string) {
@@ -145,7 +155,7 @@ export function PublicPortal({token}:{token:string}) {
           command === "message" ? "Send your update" : "Confirm cancellation"}</h2>
         {command === "accept" || command === "waiver" ? <>
           <label className="field"><span>Full name</span><input value={formText} onChange={(event) => setFormText(event.target.value)} required maxLength={120}/></label>
-          <label className="toggle-line"><input type="checkbox" required/><span>I agree to the terms shown above.</span></label>
+          <label className="toggle-line"><input type="checkbox" name="consent" required/><span>I agree to the terms shown above.</span></label>
         </> : <label className="field"><span>{command === "cancel" ? "Reason (optional)" : "Message"}</span><textarea rows={4}
           value={formText} onChange={(event) => setFormText(event.target.value)} required={command === "message"} maxLength={1500}/></label>}
         <div className="actions"><button type="submit" className="button primary" disabled={busy}>

@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect,useState,type FormEvent } from "react";
-import { Failure,messageOf,requestJson,Status } from "./ui";
+import { displayDate,Failure,messageOf,requestJson,Status } from "./ui";
 
 type SigningData={title:string;status:string;terms:string;summary:string;kind:string;role:string;
-  digest:string;number:string;signed:string|null;declined:boolean;application:string};
+  digest:string;number:string;signed:string|null;declined:boolean;application:string;
+  schedule:{start:string|null;end:string|null;zone:string;rooms:string[]}};
 
 export function SigningPage({token}:{token:string}) {
   const [agreement,setAgreement]=useState<SigningData>();
@@ -23,7 +24,7 @@ export function SigningPage({token}:{token:string}) {
     setBusy(true);setError("");setNotice("");
     try {
       const outcome=await requestJson<{message:string}>("signing",{
-        action:type,token,code:form?.get("code"),name:form?.get("name"),consent:form?.get("consent")==="on",
+        action:type,token,digest:agreement?.digest,code:form?.get("code"),name:form?.get("name"),consent:form?.get("consent")==="on",
       });
       setNotice(outcome.message);
       if(type!=="code")setAgreement(await requestJson<SigningData>(endpoint));
@@ -44,6 +45,12 @@ export function SigningPage({token}:{token:string}) {
       <p className="eyebrow">Venue Booking · {agreement.kind}{agreement.number?" · "+agreement.number:""}</p>
       <div className="section-heading"><h1>{agreement.title}</h1><Status value={agreement.status}/></div>
       {agreement.summary?<p>{agreement.summary}</p>:null}
+      {agreement.schedule.start?<section className="panel-gap">
+        <h2>{agreement.kind==="Addendum"?"Proposed schedule":"Event schedule"}</h2>
+        <p>{displayDate(agreement.schedule.start,agreement.schedule.zone)}
+          {agreement.schedule.end?" – "+displayDate(agreement.schedule.end,agreement.schedule.zone):""} ({agreement.schedule.zone})</p>
+        {agreement.schedule.rooms.length?<p>Rooms: {agreement.schedule.rooms.join(", ")}</p>:null}
+      </section>:null}
       <h2>Agreement terms</h2><p className="v1-agreement-terms">{agreement.terms}</p>
       {agreement.digest?<small>Document reference {agreement.digest.slice(0,16)}</small>:null}
       {agreement.signed?<div className="panel-gap"><p>Signed by {agreement.signed} · {agreement.role}</p>

@@ -135,7 +135,18 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
     await dialog(page).getByLabel("Deposit",{exact:true}).fill("350");
     await dialog(page).getByLabel("Proposal and contract terms",{exact:true}).fill("Please confirm the date and deposit.");
     const event = await save(page,"Create event");
-    await guest.goto(await openLink(page));
+    const shared=await openLink(page);
+    await guest.goto(shared);
+    const token=new URL(shared,guest.url()).pathname.split("/").at(-1);
+    const review=(await (await guest.request.get("/api/portal?token="+token)).json()).review;
+    const revised=await page.request.post("/api/record",{data:{id:event.id,kind:event.kind,title:event.title,version:event.version,
+      data:{contract:"Please confirm the updated date and deposit."}}});
+    expect(revised.ok(),await revised.text()).toBeTruthy();
+    const stale=await guest.request.post("/api/portal",{data:{token,command:"accept",text:"Avery Event",review:{...review,consent:true}}});
+    expect(stale.status()).toBe(409);
+    const before=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+    expect(before.some(row=>row.kind==="invoice" && row.parent_id===event.id)).toBeFalsy();
+    await guest.reload();
     await accept(guest,"Accept proposal");
     await guest.screenshot({path:"artifacts/accepted-proposal.png",animations:"disabled",fullPage:true});
     const invoices=guest.getByRole("heading",{name:"Booking invoices",exact:true});
@@ -363,7 +374,7 @@ testWithGuest("native signing verifies the invited email and keeps the contract 
     await expect(guest.getByText(new RegExp("Signed by "+name))).toBeVisible();
   }
   const contract=await agreement("Contract","Private dinner contract","Venue and guest agree to the original dinner terms.");
-  const forwarded=await guest.request.post("/api/signing",{data:{action:"sign",token:contract.token,code:"000000",name:"Wrong guest",consent:true}});
+  const forwarded=await guest.request.post("/api/signing",{data:{action:"sign",token:contract.token,digest:"0".repeat(64),code:"000000",name:"Wrong guest",consent:true}});
   expect(forwarded.status()).toBe(409);
   await sign(contract,"Avery Event");
   const original=await guest.request.get("/api/signing?token="+contract.token);

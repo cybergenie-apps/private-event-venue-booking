@@ -177,7 +177,7 @@ export async function submitIntake(input: IntakeInput) {
 export async function portalView(db: AdminClient, row: AppRecord): Promise<PortalView> {
   const entity = entityFor(row.kind);
   const expired = row.hold_until && Date.parse(row.hold_until) <= Date.now();
-  const data: RecordData = {};
+  let data: RecordData = {};
   for (const key of entity.expose ?? []) {
     let value = row.data[key];
     const field = entity.fields.find((item) => item.key === key);
@@ -192,12 +192,17 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
     }
     data[key] = value ?? null;
   }
+  const reviewed = row.kind==="event" && row.status==="proposed" && !expired
+    ? must(await db.rpc("app_proposal_review",{p_record:row.id,p_version:row.version})) as
+      {version:number;digest:string;snapshot:{data:RecordData}} : null;
+  if (reviewed) data=reviewed.snapshot.data;
   data.timezone = row.data.timezone ?? null;
   data.payment_status = row.data.payment_status ?? null;
   const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
     .select("id,title,status,amount_cents,data").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
     .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
   return {
+    ...(reviewed ? {review:{version:reviewed.version,digest:reviewed.digest}} : {}),
     invoices:invoices.map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
     id:row.id,kind:row.kind,title:row.title,status:expired ? "expired" : row.status,amount_cents:row.amount_cents,
@@ -214,7 +219,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   };
 }
 
-export async function portalAction(token: string, command: "accept"|"cancel"|"waiver"|"message", text: string) {
+export async function portalAction(token: string, command: "accept"|"cancel"|"waiver"|"message", text: string,review?:{version:number;digest:string;consent:boolean}) {
   const db = admin();
   const row = await portalRecord(db,token);
   const entity = entityFor(row.kind);
@@ -224,11 +229,9 @@ export async function portalAction(token: string, command: "accept"|"cancel"|"wa
     return {message:"Your message was shared."};
   }
   if (command === "accept" && view.canAccept && text.trim()) {
-    const prepared = await prepareRecord(db,{kind:row.kind,title:row.title,
-      status:entity.guestAccept!.to,version:row.version},row);
-    prepared.row.data.signed_name = text;
-    prepared.row.data.signed_at = new Date().toISOString();
-    await saveGuestPrepared(db,token,prepared,{origin:"guest",signature:text});
+    if (!review?.consent) throw new AppError("Review the current proposal and confirm your agreement.",409,"STALE");
+    must(await db.rpc("app_accept_guest_proposal",{p_token:tokenHash(token),p_record:row.id,
+      p_version:review.version,p_digest:review.digest,p_name:text,p_consent:review.consent}));
     return {message:labelFor(entity.guestAccept!.to) + "."};
   }
   if (command === "waiver" && view.canWaive && text.trim()) {

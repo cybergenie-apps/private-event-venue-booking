@@ -200,7 +200,7 @@ try {
     const queued=first(must(await db.from("app_messages").update({status:"sending"}).eq("dedup_key",key).select("id").single()));
     assert.equal(must(await db.rpc("app_message_current",{p_message:queued.id})),true);
     const issue=async(version:number,recipient:string,hash:string)=>must(await db.rpc("app_send_venue_agreement",{
-      p_agreement:agreement,p_actor:ownerId,p_version:version,p_digest:"fixture",
+      p_agreement:agreement,p_actor:ownerId,p_version:version,
       p_signers:[{email:recipient,role:"Customer",hash,url:"https://example.test/review"}],
     }));
     await issue(1,email,invitation);

@@ -196,6 +196,7 @@ export type PublicOffer = {
 };
 
 export type PortalView = {
+  review?: {version:number;digest:string};
   invoices?: {id:string;title:string;balance:number;status:string}[];
   id: string;
   title: string;
