@@ -7,13 +7,15 @@ import { uuid } from "./validation";
 
 export type PublicRoom = {
   id:string;locationId:string;room:string;venue:string;timezone:string;capacity:number;
+  roomVersion:number;venueVersion:number;
 };
 
 export function roomContext(room:AppRecord|undefined,location:AppRecord|undefined):PublicRoom|null {
   if (room?.kind!=="space" || room.status!=="active" || location?.kind!=="location" ||
     location.status!=="active" || room.location_id!==location.id) return null;
   return {id:room.id,locationId:location.id,room:room.title,venue:location.title,
-    timezone:stringValue(location.data.timezone)||defaultZone,capacity:numberValue(room.data.guest_capacity)};
+    timezone:stringValue(location.data.timezone)||defaultZone,capacity:numberValue(room.data.guest_capacity),
+    roomVersion:room.version,venueVersion:location.version};
 }
 
 export async function publicRoom(db:AdminClient,id:string,published:boolean,venue?:string) {

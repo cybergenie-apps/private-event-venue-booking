@@ -84,6 +84,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
     try {
       const result = await requestJson<{portal:string}|{verification:"required";expiresAt:string}>("intake",{
         requestId:requestId.current,mode:mode.key,offer:mode.catalog?offer || undefined:undefined,name,email,phone,smsConsent:consent,
+        offerRevision:mode.key==="package"?selected?.revision:undefined,
         verificationCode:verification&&!resend?code:undefined,
         data:{...withDefaults,...(mode.kind==="inquiry"?{location:data.location,requested_spaces:data.requested_spaces}:{})},waitlist,passToken:mode.pass ? pass : undefined,
       });
@@ -102,6 +103,9 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
       router.push(result.portal);
     } catch (error) {
       if (error instanceof ApiError && error.code==="VERIFY_UNAVAILABLE") setVerificationUnavailable(true);
+      if (mode.key==="package" && error instanceof ApiError && ["STALE","OFFER"].includes(error.code??"")) {
+        resetSubmission();setOffer("");setCatalog(null);setCatalogError("");setCatalogAttempt(value=>value+1);
+      }
       setError(messageOf(error));
     }
     finally { setBusy(false); }

@@ -17,7 +17,7 @@ $$;
 
 create function public.app_create_intake(p_key uuid,p_bucket text,p_payload_hash text,p_source text,p_contact jsonb,p_row jsonb,
   p_resources uuid[],p_quantity integer,p_credit uuid,p_token_hash text,p_token_expires timestamptz,p_portal_url text,
-  p_proof text,p_offer uuid,p_offer_version integer)
+  p_proof text,p_offer uuid,p_offer_version integer,p_room_version integer default null,p_venue_version integer default null)
 returns jsonb language plpgsql set search_path=public,pg_catalog as $$
 declare
   prior jsonb;
@@ -89,6 +89,12 @@ begin
   p_row:=p_row||jsonb_build_object('customer_id',contact.id,'data',
     coalesce(p_row->'data','{}')||jsonb_build_object('customer',contact.id));
   saved:=public.app_save_record(null,p_row,p_resources,p_quantity,p_credit,jsonb_build_object('origin','public','submitted_contact',p_contact));
+  if package_request then
+    perform id from public.app_records where id=p_resources[1] and version=p_room_version;
+    if not found then raise exception 'STALE: This package changed. Refresh and review the options.'; end if;
+    perform id from public.app_records where id=venue and kind='location' and status='active' and version=p_venue_version for share;
+    if not found then raise exception 'STALE: This package changed. Refresh and review the options.'; end if;
+  end if;
   scope:=public.app_guest_audience(saved.id);
   insert into public.app_portal_links(token_hash,record_id,expires_at,audience)
     values(p_token_hash,saved.id,p_token_expires,scope);
@@ -102,9 +108,9 @@ begin
 end;
 $$;
 revoke all on function public.app_retry_intake(uuid,text,text,text,text),
-  public.app_create_intake(uuid,text,text,text,jsonb,jsonb,uuid[],integer,uuid,text,timestamptz,text,text,uuid,integer) from public,anon,authenticated;
+  public.app_create_intake(uuid,text,text,text,jsonb,jsonb,uuid[],integer,uuid,text,timestamptz,text,text,uuid,integer,integer,integer) from public,anon,authenticated;
 grant execute on function public.app_retry_intake(uuid,text,text,text,text),
-  public.app_create_intake(uuid,text,text,text,jsonb,jsonb,uuid[],integer,uuid,text,timestamptz,text,text,uuid,integer) to service_role;
+  public.app_create_intake(uuid,text,text,text,jsonb,jsonb,uuid[],integer,uuid,text,timestamptz,text,text,uuid,integer,integer,integer) to service_role;
 
 create or replace function public.app_guest_audience(p_record uuid,p_signing boolean default false)
 returns jsonb language plpgsql set search_path=public,pg_catalog as $$
@@ -172,4 +178,3 @@ begin
   end if;
 end;
 $$;
-

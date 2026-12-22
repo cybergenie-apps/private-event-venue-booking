@@ -28,6 +28,7 @@ export const intakeSchema = z.object({
   mode: z.string().min(2).max(40),
   title: z.string().trim().max(180).optional(),
   offer: uuid.optional(),
+  offerRevision:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   data: z.record(z.string(), z.unknown()).default({}),
   name: z.string().trim().min(1, "Enter your name.").max(120),
   email: z.email("Enter a valid email.").max(254).transform((value) => value.toLowerCase()),

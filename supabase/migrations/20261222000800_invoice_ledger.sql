@@ -135,19 +135,19 @@ begin
       raise exception 'PAYMENT: The invoice balance changed. Refresh before collecting payment.';
     end if;
   end if;
+  if exists (select 1 from public.app_payments where record_id = p_record and purpose = p_purpose and (status = 'issue' or review_required)) then
+    raise exception 'PAYMENT: This charge has already been collected or needs reconciliation.';
+  end if;
   select * into result from public.app_payments
     where record_id = p_record and purpose = p_purpose and status = 'open' for update;
   if result.id is not null then
-    if result.audience is distinct from scope then
+    if result.review_required or result.audience is distinct from scope then
       raise exception 'PAYMENT: An earlier checkout needs reconciliation. Contact the venue.';
     end if;
     if result.amount <> p_amount then
       raise exception 'PAYMENT: A checkout for an earlier amount is still open. Resolve it before charging again.';
     end if;
     return result;
-  end if;
-  if exists (select 1 from public.app_payments where record_id = p_record and purpose = p_purpose and (status = 'issue' or review_required)) then
-    raise exception 'PAYMENT: This charge has already been collected or needs reconciliation.';
   end if;
   insert into public.app_payments (record_id,purpose,amount,currency,period,target_status,audience)
     values (p_record,p_purpose,p_amount,'usd',p_period,p_target,scope) returning * into result;
@@ -243,6 +243,21 @@ begin
       values (item.id,p_category,jsonb_build_object('amount',p_amount,'payment',pay.id));
     return state;
   end if;
+  if p_category='paid' and (
+    (pay.provider_checkout is not null and pay.provider_checkout is distinct from p_checkout) or
+    (pay.paid_at is not null and (pay.provider_intent is distinct from p_intent or
+      pay.provider_subscription is distinct from p_subscription or
+      coalesce(pay.received_amount,pay.amount) is distinct from p_amount or
+      coalesce(pay.received_currency,pay.currency) is distinct from p_currency))) then
+    update public.app_payments set review_required=true where id=pay.id;
+    if item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
+    else update public.app_records set data=data||jsonb_build_object('payment_status','needs_review'),
+      version=version+1,updated_at=now() where id=item.id; end if;
+    insert into public.app_events(record_id,type,detail) values(item.id,'payment_needs_review',
+      jsonb_build_object('payment',pay.id,'reason','conflicting settlement','provider_event',p_event_id,
+        'checkout',p_checkout,'intent',p_intent,'received',p_amount,'currency',p_currency));
+    return 'needs_review';
+  end if;
   if pay.paid_at is not null or pay.status not in ('open','void') then return 'already_processed'; end if;
   if pay.provider_checkout is not null and pay.provider_checkout is distinct from p_checkout then return 'unmatched'; end if;
   if p_category = 'expired' then
@@ -269,7 +284,7 @@ begin
   ) order by id for update;
   if needs_review or pay.status='void' or p_amount is distinct from pay.amount or p_currency is distinct from pay.currency or
     item.status in ('cancelled','archived','expired','refunded','void','declined','ended') or item.hold_until <= clock_timestamp() then
-    update public.app_payments set status='issue',provider_intent=p_intent,refunded=refunded_cents,
+    update public.app_payments set status='issue',provider_checkout=coalesce(provider_checkout,p_checkout),provider_intent=p_intent,refunded=refunded_cents,
       provider_subscription=p_subscription,paid_at=now(),received_amount=greatest(0,p_amount),received_currency=p_currency where id=pay.id;
     if intent_conflict then perform public.app_flag_intent_conflict(p_intent);
     elsif item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
@@ -283,7 +298,8 @@ begin
     return 'needs_review';
   end if;
   update public.app_payments set status=case when refunded_cents=amount then 'refunded' else 'paid' end,
-    provider_intent=p_intent,provider_subscription=p_subscription,paid_at=now(),received_amount=p_amount,received_currency=p_currency,refunded=refunded_cents
+    provider_checkout=coalesce(provider_checkout,p_checkout),provider_intent=p_intent,provider_subscription=p_subscription,
+    paid_at=now(),received_amount=p_amount,received_currency=p_currency,refunded=refunded_cents
     where id=pay.id;
   if pending.intent is not null then
     delete from public.app_pending_stripe_refunds where intent=p_intent;

@@ -264,7 +264,7 @@ try {
 }
 
 {
-  const id=randomUUID(), firstPay=randomUUID(), nextPay=randomUUID();
+  const id=randomUUID(), firstPay=randomUUID(), nextPay=randomUUID(), openPay=randomUUID();
   const initialIntent="pi_fixture_"+firstPay, nextIntent="pi_fixture_"+nextPay;
   const paidEvent="evt_fixture_"+firstPay, refundEvent="evt_fixture_refund_"+firstPay, nextEvent="evt_fixture_"+nextPay;
   const event=(payment:string|null,category:string,amount:number,intent:string,key:string)=>({
@@ -288,12 +288,29 @@ try {
     assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",10000,initialIntent,refundEvent+"-full"))),"refunded");
     bill=first(must(await db.from("app_records").select("*").eq("id",id).single()));
     assert.equal(bill.data.paid_cents,4000);assert.equal(bill.status,"overdue");
+    assert.equal(must(await db.rpc("app_apply_payment",event(firstPay,"paid",10000,initialIntent,paidEvent+"-replay"))),"already_processed");
+    assert.equal(must(await db.rpc("app_apply_payment",{
+      ...event(firstPay,"paid",10000,"pi_other_"+firstPay,paidEvent+"-conflict"),p_checkout:"cs_conflict_"+firstPay,
+    })),"needs_review");
+    const reviewed=first(must(await db.from("app_payments").select("review_required,provider_intent,refunded").eq("id",firstPay).single()));
+    assert.equal(reviewed.review_required,true);assert.equal(reviewed.provider_intent,initialIntent);assert.equal(reviewed.refunded,10000);
+    must(await db.from("app_payments").insert({id:openPay,record_id:id,purpose:"invoice",amount:6000,currency:"usd",
+      provider_checkout:"cs_expected_"+openPay}));
+    assert.equal(must(await db.rpc("app_apply_payment",{
+      ...event(openPay,"paid",6000,"pi_other_"+openPay,paidEvent+"-wrong-checkout"),p_checkout:"cs_wrong_"+openPay,
+    })),"needs_review");
+    const stillOpen=first(must(await db.from("app_payments").select("review_required,paid_at,provider_checkout").eq("id",openPay).single()));
+    assert.equal(stillOpen.review_required,true);assert.equal(stillOpen.paid_at,null);assert.equal(stillOpen.provider_checkout,"cs_expected_"+openPay);
+    bill=first(must(await db.from("app_records").select("*").eq("id",id).single()));
+    assert.equal(bill.data.paid_cents,4000);assert.equal(bill.data.payment_status,"needs_review");
+    assert.ok((await db.rpc("app_begin_payment",{p_record:id,p_version:bill.version,p_purpose:"invoice",p_amount:6000,p_period:null,p_target:"paid"})).error);
   } finally {
-    must(await db.from("app_provider_events").delete().in("id",[paidEvent,refundEvent,refundEvent+"-later",refundEvent+"-full",nextEvent]));
+    must(await db.from("app_provider_events").delete().in("id",[paidEvent,refundEvent,refundEvent+"-later",refundEvent+"-full",nextEvent,
+      paidEvent+"-replay",paidEvent+"-conflict",paidEvent+"-wrong-checkout"]));
     must(await db.from("app_payments").delete().eq("record_id",id));
     must(await db.from("app_records").delete().eq("id",id));
   }
-  console.log("✓ Reordered Stripe refunds, mixed ledger and invoice aging");
+  console.log("✓ Reordered Stripe refunds, mixed ledger, invoice aging, and conflicting settlement review");
 }
 
 {
@@ -379,6 +396,28 @@ try {
   assert.equal(must(await db.rpc("app_apply_payment",callback)),"needs_review");
   const late=first(must(await db.from("app_records").select("data").eq("id",deposit.id).single()));
   assert.equal(late.data.payment_status,"needs_review");
+  for (const guests of [10,30]) {
+    const tentative=randomUUID(),addendum=randomUUID(),invitation=randomUUID();
+    const proposedStart=new Date(Date.parse(start)+86400000).toISOString();
+    const proposedEnd=new Date(Date.parse(end)+86400000).toISOString();
+    must(await db.from("app_records").insert({id:tentative,kind:"event",status:"tentative",title:"Synthetic tentative event",
+      customer_id:customer,location_id:fixture.ids.site,starts_at:proposedStart,ends_at:proposedEnd,
+      data:{spaces:[room],guests,timezone:"America/Los_Angeles"}}));
+    must(await db.from("app_records").insert({id:addendum,kind:"agreement",status:"draft",title:"Synthetic tentative addendum",
+      parent_id:tentative,customer_id:customer,location_id:fixture.ids.site,data:{agreement_type:"Addendum",terms:"Review the planned room",
+        new_start:proposedStart,new_end:proposedEnd,new_spaces:[room]}}));
+    must(await db.rpc("app_send_venue_agreement",{p_agreement:addendum,p_actor:ownerId,p_version:1,p_signers:[
+      {role:"Customer",email:person.data.email,hash:invitation,url:"https://example.test/signing"},
+    ]}));
+    const reviewed=must(await db.rpc("app_view_agreement",{p_token:invitation}));
+    assert.equal(must(await db.rpc("app_venue_signing_code",{p_token:invitation,p_proof:"fixture",p_text:"Synthetic code"})),"queued");
+    assert.equal(must(await db.rpc("app_finish_venue_signing",{p_token:invitation,p_proof:"fixture",p_name:"Synthetic signer",
+      p_decline:false,p_digest:reviewed.digest,p_consent:true})),"recorded");
+    const signed=first(must(await db.from("app_records").select("status,data").eq("id",addendum).single()));
+    assert.equal(signed.data.application_status,guests===10?"ready":"needs_review");
+    assert.equal(must(await db.from("app_allocations").select("record_id").eq("record_id",tentative))?.length,0);
+    assert.equal(first(must(await db.from("app_records").select("status").eq("id",tentative).single())).status,"tentative");
+  }
   console.log("✓ Room capacity recheck, commercial snapshot, accepted history, and late deposit settlement");
 }
 
@@ -431,9 +470,10 @@ try {
 {
   const contact=randomUUID(), inquiry=randomUUID(), phone="+14155550117", key=randomUUID();
   try {
-    must(await db.from("app_records").insert({id:contact,kind:"customer",status:"active",title:"Synthetic SMS reservation",
-      data:{phone,sms_consent:true,sms_consent_phone:phone,sms_consent_recorded_at:new Date().toISOString(),
-      sms_consent_source:"operator_confirmation",sms_consent_purpose:"transactional_booking",sms_consent_notice:"fixture"}}));
+    const recordedAt=new Date().toISOString();
+    const confirmed=first(must(await db.rpc("app_save_record",{p_actor:ownerId,p_row:{id:contact,kind:"customer",status:"active",
+      version:0,title:"Synthetic SMS reservation",data:{phone,sms_consent:true,sms_consent_phone:phone,sms_consent_recorded_at:recordedAt,
+        sms_consent_source:"operator_confirmation",sms_consent_purpose:"transactional_booking",sms_consent_notice:"fixture"}}})) as AppRecord);
     must(await db.from("app_records").insert({id:inquiry,kind:"inquiry",status:"new",title:"Synthetic SMS inquiry",customer_id:contact}));
     must(await db.rpc("app_queue_guest_message",{p_record:inquiry,p_version:1,p_hash:key,p_fields:{
       channel:"sms",recipient:phone,subject:"Synthetic update",body:"Synthetic message",provenance_required:true,
@@ -443,6 +483,14 @@ try {
     must(await db.from("app_sms_opt_out").insert({phone,active:true}));
     assert.equal(must(await db.rpc("app_reserve_sms",{p_message:job.id,p_attempts:1,p_note:"Synthetic"})),false);
     assert.equal(first(must(await db.from("app_messages").select("status").eq("id",job.id).single())).status,"sending");
+    must(await db.rpc("app_save_record",{p_actor:ownerId,p_row:{...confirmed,data:{...confirmed.data,sms_consent:false,
+      sms_consent_phone:null,sms_consent_recorded_at:null}}}));
+    const history=must(await db.from("app_events").select("type,detail").eq("record_id",contact)
+      .in("type",["sms_consent_confirmed","sms_consent_withdrawn"]).order("id"));
+    assert.ok(history);
+    assert.deepEqual(history.map(event=>event.type),["sms_consent_confirmed","sms_consent_withdrawn"]);
+    assert.equal(history[0].detail.phone,phone);assert.equal(history[1].detail.recorded_at,recordedAt);
+    assert.equal(history[0].detail.purpose,"transactional_booking");
   } finally {
     must(await db.from("app_sms_opt_out").delete().eq("phone",phone));
     must(await db.from("app_messages").delete().eq("record_id",inquiry));

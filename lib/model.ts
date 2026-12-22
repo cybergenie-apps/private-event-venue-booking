@@ -194,6 +194,7 @@ export type AppDefinition = {
 
 export type PublicOffer = {
   available?: number;
+  revision?: string;
   id: string;
   title: string;
   starts_at: string | null;

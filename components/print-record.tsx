@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { definition } from "@/lib/definition";
-import type { AppDefinition, AppRecord, Profile, ProposalAcceptance } from "@/lib/model";
+import type { AppDefinition, AppRecord, Profile, ProposalAcceptance, ReviewedProposal } from "@/lib/model";
 import { isOperator, stringValue } from "@/lib/model";
 import { displayContractDate, displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, Status } from "./ui";
 
@@ -15,7 +15,7 @@ import { runSheet } from "@/lib/run-sheet";
 const app:AppDefinition = definition;
 type AgreementHistory={
   document:{digest:string;snapshot:{title:string;terms:string;summary:string;venue?:string|null;rooms?:string[];
-    target:{starts_at:string|null;ends_at:string|null;timezone:string};proposal?:{snapshot:{amount_cents:number;data:{deposit?:number}}}|null}}|null;
+    target:{starts_at:string|null;ends_at:string|null;timezone:string};proposal?:{snapshot:ReviewedProposal}|null}}|null;
   signers:{signer_role:string;signed_name:string|null;signed_at:string|null;declined_at:string|null}[];
 };
 
@@ -73,7 +73,7 @@ export function PrintRecord({id}:{id:string}) {
           {history.document.snapshot.target.starts_at?<p>{displayContractDate(history.document.snapshot.target.starts_at,history.document.snapshot.target.timezone)}
             {history.document.snapshot.target.ends_at?" – "+displayContractDate(history.document.snapshot.target.ends_at,history.document.snapshot.target.timezone):""}</p>:null}
           {history.document.snapshot.rooms?.length?<p>Rooms: {history.document.snapshot.rooms.join(", ")}</p>:null}
-          {history.document.snapshot.proposal?<p>Booking total {Money(history.document.snapshot.proposal.snapshot.amount_cents)} · Deposit {Money(history.document.snapshot.proposal.snapshot.data.deposit??0)}</p>:null}
+          {history.document.snapshot.proposal?<ProposalTerms proposal={history.document.snapshot.proposal.snapshot} showSchedule={false}/>:null}
           </>:<p>Archived issued agreement{record.data.document_hash?" · Reference "+stringValue(record.data.document_hash):""}</p>}
         {history.signers.map(signer=><p key={signer.signer_role}>{signer.signer_role}: {signer.signed_name && signer.signed_at?
           signer.signed_name+" · "+displayContractDate(signer.signed_at,zone):signer.declined_at?"Declined":"Awaiting signature"}</p>)}

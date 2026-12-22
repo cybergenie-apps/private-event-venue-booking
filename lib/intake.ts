@@ -28,6 +28,10 @@ function publicRow(row: AppRecord, mode: Intake) {
     (!mode.futureOnly || !!row.starts_at && Date.parse(row.starts_at) > Date.now());
 }
 
+function packageRevision(offer:AppRecord,room:PublicRoom) {
+  return createHash("sha256").update(canonicalJson({offer:offer.id,version:offer.version,room})).digest("hex");
+}
+
 export async function publicCatalog() {
   const db = admin();
   const catalog: Record<string,PublicOffer[]> = {};
@@ -48,7 +52,8 @@ export async function publicCatalog() {
       if (room) Object.assign(detail,{timezone:room.timezone,venue_name:room.venue,room_name:room.room,
         guest_capacity:Math.min(room.capacity,numberValue(row.data.guest_capacity))});
       return [{id:row.id,title:row.title,starts_at:row.starts_at,ends_at:row.ends_at,
-        description:stringValue(row.data.description)||null,amount_cents:row.amount_cents,detail}];
+        description:stringValue(row.data.description)||null,amount_cents:row.amount_cents,detail,
+        ...(room?{revision:packageRevision(row,room)}:{})}];
     });
   }
   const options: {id:string; kind:string; activity:string; title:string; amount:number}[] = [];
@@ -141,6 +146,9 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
   if (mode.key==="package" && offer) {
     room=await publicRoom(db,stringValue(offer.data.space),false,offer.location_id??undefined);
     if (!room || room.locationId!==offer.location_id) throw new AppError("This package is no longer available.",409,"OFFER");
+    if (input.offerRevision!==packageRevision(offer,room)) {
+      throw new AppError("This package changed. Refresh and review the options.",409,"STALE");
+    }
   }
   if (mode.kind === "reservation" && offer) {
     const activity = await recordById(db,stringValue(offer.data.activity));
@@ -191,6 +199,9 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
   const rawTitle = input.title || (offer ? (mode.title ?? entity.label) + " · " + offer.title : entity.label + " from " + input.name);
   const title = rawTitle.slice(0,180);
   const prepared=await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status,data});
+  if (mode.key==="package" && room && prepared.row.data.timezone!==room.timezone) {
+    throw new AppError("This package changed. Refresh and review the options.",409,"STALE");
+  }
   const guestLimit=room ? Math.min(room.capacity,offer?numberValue(offer.data.guest_capacity):room.capacity):null;
   if (guestLimit!==null && numberValue(prepared.row.data.guests)>guestLimit) {
     throw new AppError("The selected room or package cannot fit that group. Send an inquiry for another room.");
@@ -215,6 +226,7 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
     p_row:prepared.row,p_resources:prepared.resources,p_quantity:prepared.quantity,p_credit:prepared.credit,
     p_token_expires:new Date(Date.now()+30*86400000).toISOString(),p_portal_url:appOrigin()+"/portal/"+token,
     p_offer:offer?.id??null,p_offer_version:offer?.version??null,
+    p_room_version:room?.roomVersion??null,p_venue_version:room?.venueVersion??null,
   })) as IntakeAck|{verification:"invalid"};
   if ("verification" in row) throw new AppError("The email code is incorrect or expired. Request a new code and try again.",409,"VERIFY_CODE");
   return {portal:"/portal/"+token,status:row.status,id:row.id};

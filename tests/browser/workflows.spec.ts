@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { definition } from "../../lib/definition";
-import type { AppRecord } from "../../lib/model";
+import type { AppRecord, PublicOffer } from "../../lib/model";
 import { localInput,toInstant } from "../../lib/validation";
 import { weeklyOccurrences } from "../../lib/weekly-occurrences";
 
@@ -725,8 +725,11 @@ testWithGuest("package holds require the invited email and preserve returning co
   expect(must(await db.from("app_allocations").select("record_id").eq("record_id",booking.record_id))).toHaveLength(1);
   const nextStart=new Date(Date.parse(start)+86400000).toISOString();
   const nextEnd=new Date(Date.parse(end)+86400000).toISOString();
+  const catalog=(await (await guest.request.get("/api/public")).json()).catalog.package as PublicOffer[];
+  const offerRevision=catalog.find(item=>item.id===fixture.ids.offer)?.revision;
+  expect(offerRevision).toBeTruthy();
   const requests=Array.from({length:2},()=>({requestId:randomUUID(),mode:"package",offer:fixture.ids.offer,name:"Capacity fixture",
-    email:uniqueEmail("capacity"),data:{starts_at:nextStart,ends_at:nextEnd,guests:10}}));
+    offerRevision,email:uniqueEmail("capacity"),data:{starts_at:nextStart,ends_at:nextEnd,guests:10}}));
   for(const input of requests) {
     const issued=await guest.request.post("/api/intake",{data:input});
     expect(await issued.json()).toMatchObject({verification:"required"});
@@ -742,7 +745,7 @@ testWithGuest("package holds require the invited email and preserve returning co
   const wrongVenue=randomUUID(),crossEmail=uniqueEmail("other-venue");
   must(await db.from("app_records").insert({id:wrongVenue,kind:"customer",title:"Verified at another venue",status:"active",
     location_id:fixture.ids.remote,data:{email:crossEmail,identity_state:"verified",identity_email:crossEmail,location:fixture.ids.remote}}));
-  const crossInput={requestId:randomUUID(),mode:"package",offer:fixture.ids.offer,name:"Another venue guest",email:crossEmail,
+  const crossInput={requestId:randomUUID(),mode:"package",offer:fixture.ids.offer,offerRevision,name:"Another venue guest",email:crossEmail,
     data:{starts_at:new Date(Date.parse(nextStart)+86400000).toISOString(),ends_at:new Date(Date.parse(nextEnd)+86400000).toISOString(),guests:10}};
   const challengeResponse=await guest.request.post("/api/intake",{data:crossInput});
   expect(await challengeResponse.json()).toMatchObject({verification:"required"});
@@ -759,6 +762,37 @@ testWithGuest("package holds require the invited email and preserve returning co
     data:{production:"Synthetic venue staff update"}}});
   expect(updated.ok(),await updated.text()).toBeTruthy();
 
+});
+
+testWithGuest("a changed package requires a fresh review before the email code can allocate a room",async ({guest})=>{
+  const {admin,first,must}=await import("../../lib/database");
+  const db=admin();
+  const existing=first(must(await db.from("app_records").select("*").eq("id",fixture.ids.offer).single())) as AppRecord;
+  const offer=randomUUID(),email=uniqueEmail("changed-package");
+  must(await db.from("app_records").insert({id:offer,kind:"package",title:"Synthetic package review",status:"active",
+    data:existing.data,amount_cents:existing.amount_cents,location_id:existing.location_id}));
+  try {
+    await guest.goto("/request?mode=package&offer="+offer);
+    await contact(guest,"Package review guest",email);
+    const start=localInput(new Date(Date.parse(fixture.unusedAt)+15*86400000).toISOString(),zone);
+    const end=localInput(new Date(Date.parse(fixture.unusedEnd)+15*86400000).toISOString(),zone);
+    await guest.getByLabel("Starts at",{exact:true}).fill(start);
+    await guest.getByLabel("Ends at",{exact:true}).fill(end);
+    await guest.getByRole("button",{name:"Email verification code"}).click();
+    await expect(guest.getByLabel("Email verification code",{exact:true})).toBeVisible();
+    const pending=first(must(await db.from("app_messages").select("body,challenge_id").eq("recipient",email).single()));
+    const code=pending.body.match(/\b\d{6}\b/)![0];
+    must(await db.from("app_records").update({title:"Updated synthetic package review",version:2}).eq("id",offer));
+    await guest.getByLabel("Email verification code",{exact:true}).fill(code);
+    await guest.getByRole("button",{name:"Verify and hold package"}).click();
+    await expect(guest.getByRole("alert").filter({hasText:"package changed"})).toBeVisible();
+    await expect(guest.getByRole("radio",{name:/Updated synthetic package review/})).toBeVisible();
+    await expect(guest.getByLabel("Email verification code",{exact:true})).toHaveCount(0);
+    await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(start);
+    expect(must(await db.from("app_intake").select("id").eq("id",pending.challenge_id))).toHaveLength(0);
+  } finally {
+    must(await db.from("app_records").delete().eq("id",offer));
+  }
 });
 
 testWithGuest("signed-out workspace links recover the authorized record and logout can be retried",async ({guest})=>{
@@ -886,7 +920,7 @@ test("refund acknowledgement survives a lost reply and a page reload",async ({pa
   const amount=dialog(page).getByLabel("Refund amount (blank for remaining)");
   await amount.fill("101");
   expect(await amount.evaluate((input:HTMLInputElement)=>input.checkValidity())).toBe(false);
-  await amount.fill("25");
+  await amount.fill("75");
   await page.route("**/api/payments/refund",async route=>{
     await route.fetch();
     await route.abort("failed");
@@ -898,10 +932,23 @@ test("refund acknowledgement survives a lost reply and a page reload",async ({pa
   await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
   await dialog(page).getByRole("button",{name:"Review refund",exact:true}).click();
   await expect(dialog(page).getByText("Refund recorded.",{exact:true})).toBeVisible();
+  await page.route("**/api/payments/refund/ack",async route=>{
+    await route.fetch();
+    await route.abort("failed");
+  });
+  await dialog(page).getByRole("button",{name:"Acknowledge refund status",exact:true}).click();
+  await expect(dialog(page).locator(".notice.error")).toBeVisible();
+  await page.unroute("**/api/payments/refund/ack");
+  await page.reload();
+  await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+  await dialog(page).getByRole("button",{name:"Refund",exact:true}).click();
+  await expect(dialog(page).getByLabel("Refund amount (blank for remaining)")).toHaveValue("75");
+  await dialog(page).getByRole("button",{name:"Check refund status",exact:true}).click();
+  await expect(dialog(page).getByText("Refund recorded.",{exact:true})).toBeVisible();
   await dialog(page).getByRole("button",{name:"Acknowledge refund status",exact:true}).click();
   await expect(dialog(page).getByText("Refund status acknowledged.",{exact:true})).toBeVisible();
   const details=await (await page.request.get("/api/record?id="+invoice.id)).json();
-  expect(details.payments[0].refunded).toBe(2500);
+  expect(details.payments[0].refunded).toBe(7500);
   expect(details.payments[0].refund_request).toBeUndefined();
-  await expect(dialog(page).getByRole("button",{name:/Pay invoice.*25\.00/})).toBeEnabled();
+  await expect(dialog(page).getByRole("button",{name:/Pay invoice.*75\.00/})).toBeEnabled();
 });

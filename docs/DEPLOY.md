@@ -13,7 +13,7 @@
 4. Run `npm run check`, `npm run test:db`, and `PLAYWRIGHT_CHROME=1 npm run test:e2e` with desktop Chrome installed. For Playwright Chromium instead, install it with `npx playwright install chromium` and use `npm run test:e2e`. The tests exercise real local Supabase and simulated providers.
 5. To reset a disposable local demo, run `npm run db:reset` and then `npm run demo:seed`. This resets the selected local application's database. Back up any demo edits you want first.
 
-The demo uses a local mail viewer, local database, synthetic accounts, and simulated provider events. You'll see when a queued message is simulated and when a test checkout completes.
+The demo uses a local mail viewer, local database, synthetic accounts, and simulated provider events. You'll see when a queued message is simulated and when a test checkout completes. To try package or agreement verification in this disposable demo, find the simulated message for your fictional recipient in the local Supabase Studio message table.
 
 ## Deploy to the cloud
 
@@ -53,7 +53,7 @@ Import a repository owned by your personal account, or deploy a source copy with
 
 #### Public package verification and contact consent
 
-Package requests require an email verification code, delivered by the app outbox. Codes expire after 15 minutes. The five-minute worker must run reliably for online package holds. If app email is disabled, guests can choose the inquiry form and staff can arrange the booking. The standard verified hold remains 24 hours.
+Package requests require an email verification code, delivered by the app outbox. Codes expire after 15 minutes. Guests review the updated options and request a fresh code if a package or its venue changes. The five-minute worker must run reliably for online package holds. If app email is disabled, guests can choose the inquiry form and staff can arrange the booking. The standard verified hold remains 24 hours.
 
 The default budgets for a small venue allow three code sends per destination and 60 per installation in 15 minutes, 12 per trusted source when available, and up to 12 active public holds at one venue (24 across the installation, two per destination). Intake writes are also bounded. Vercel-hosted requests use the platform's forwarded client address when present. Other hosts rely on the destination and installation budgets until an operator configures trusted edge controls.
 

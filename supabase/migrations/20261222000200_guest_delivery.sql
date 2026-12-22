@@ -219,4 +219,3 @@ begin
   return 'recorded';
 end;
 $$;
-

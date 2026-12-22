@@ -40,8 +40,8 @@ begin
     if operation.payment_id<>p_payment or operation.record_id<>p_record or operation.requested_amount is distinct from p_requested then
       raise exception 'PAYMENT: This refund request was already used for different details.';
     end if;
-    if operation.status='pending' and (operation.created_at<=now()-interval '23 hours' or payment.review_required or
-      payment.refunded<>operation.base_refunded) then
+    if (operation.status='pending' and (operation.created_at<=now()-interval '23 hours' or payment.refunded<>operation.base_refunded)) or
+      (operation.status in ('pending','requested') and payment.review_required) then
       update public.app_refund_requests set needs_lookup=true where id=operation.id returning * into operation;
     end if;
     return operation;

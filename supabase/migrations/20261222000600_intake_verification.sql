@@ -114,4 +114,3 @@ begin
       select 1 from public.app_portal_links where token_hash=job.portal_hash and audience=scope and expires_at>now())),false);
 end;
 $$;
-

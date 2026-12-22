@@ -45,6 +45,8 @@ begin
   if p_row->>'kind'='event' and p_row->>'status' in ('held','proposed','accepted','confirmed','completed') then
     perform public.app_validate_venue_rooms(rid,(p_row->>'location_id')::uuid,p_resources,
       coalesce((p_row->'data'->>'guests')::integer,0));
+  elsif p_row->>'kind'='event' and cardinality(p_resources)>0 then
+    raise exception 'SCHEDULE: Only an active booking can reserve rooms.';
   end if;
   if p_row->>'kind'='event' and cardinality(p_resources)>0 then
     select coalesce(max((data->>'setup_minutes')::integer),0),coalesce(max((data->>'cleanup_minutes')::integer),0)
@@ -188,6 +190,16 @@ begin
     values (rid,p_actor,case when previous.id is null then 'created'
       when previous.status <> saved.status then 'status_changed' else 'updated' end,
       jsonb_build_object('from',previous.status,'to',saved.status) || coalesce(p_event,'{}'));
+  if saved.kind='customer' and (previous.data->>'sms_consent_recorded_at' is distinct from saved.data->>'sms_consent_recorded_at' or
+      previous.data->>'sms_consent_phone' is distinct from saved.data->>'sms_consent_phone') then
+    insert into public.app_events(record_id,actor_id,type,detail)
+      select rid,p_actor,case when saved.data->>'sms_consent_recorded_at' is null then 'sms_consent_withdrawn' else 'sms_consent_confirmed' end,
+        jsonb_build_object('phone',evidence->>'sms_consent_phone','recorded_at',evidence->>'sms_consent_recorded_at',
+          'source',evidence->>'sms_consent_source','purpose',evidence->>'sms_consent_purpose',
+          'notice',evidence->>'sms_consent_notice','privacy_url',evidence->>'sms_consent_privacy_url')
+      from (select case when saved.data->>'sms_consent_recorded_at' is null then previous.data else saved.data end as evidence) consent
+      where evidence->>'sms_consent_recorded_at' is not null;
+  end if;
   if p_event->>'batch' is not null and previous.id is null then
     perform 1 from public.app_import_batches where id=(p_event->>'batch')::uuid
       and owner_id=p_actor and undone_at is null for update;

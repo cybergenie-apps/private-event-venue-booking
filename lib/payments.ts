@@ -73,7 +73,9 @@ export async function beginCheckout(
     throw new AppError("Stripe could not start checkout. Try again shortly.",502,"PROVIDER");
   });
   if (!session.url) throw new AppError("Stripe returned no checkout link.",502,"PROVIDER");
-  must(await db.from("app_payments").update({provider_checkout:session.id,checkout_url:session.url}).eq("id",charge.id));
+  const attached=must(await db.from("app_payments").update({provider_checkout:session.id,checkout_url:session.url})
+    .eq("id",charge.id).or("provider_checkout.is.null,provider_checkout.eq."+session.id).select("id").maybeSingle());
+  if (!attached) throw new AppError("An earlier checkout needs reconciliation. Contact the venue.",409,"PAYMENT");
   return {payment:charge.id,amount:charge.amount,mode:"stripe" as const,url:session.url};
 }
 
