@@ -942,7 +942,7 @@ test("refund acknowledgement survives a lost reply and a page reload",async ({pa
   await page.reload();
   await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
   await dialog(page).getByRole("button",{name:"Refund",exact:true}).click();
-  await expect(dialog(page).getByLabel("Refund amount (blank for remaining)")).toHaveValue("75");
+  await expect(dialog(page).getByLabel("Refund amount (blank for remaining)")).toHaveValue("75.00");
   await dialog(page).getByRole("button",{name:"Check refund status",exact:true}).click();
   await expect(dialog(page).getByText("Refund recorded.",{exact:true})).toBeVisible();
   await dialog(page).getByRole("button",{name:"Acknowledge refund status",exact:true}).click();

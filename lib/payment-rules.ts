@@ -13,19 +13,28 @@ export function allowedPayments(entity: Pick<Entity,"payments">, record: Pick<Ap
   }).filter((rule) => rule.amount > 0);
 }
 
+function invoiceForEvent(invoice:AppRecord,event:AppRecord) {
+  return invoice.kind==="invoice" && invoice.parent_id===event.id && invoice.customer_id===event.customer_id && invoice.location_id===event.location_id;
+}
+
+function bookingStage(invoice:AppRecord) {
+  return ["deposit","balance","installment"].includes(String(invoice.data.invoice_stage));
+}
+
 export function isBookingInvoice(invoice:AppRecord,event:AppRecord) {
-  return invoice.kind==="invoice" && invoice.parent_id===event.id && invoice.customer_id===event.customer_id && invoice.location_id===event.location_id &&
-    invoice.status!=="void" && ["deposit","balance","installment"].includes(String(invoice.data.invoice_stage));
+  return invoiceForEvent(invoice,event) && invoice.status!=="void" && bookingStage(invoice);
 }
 
 export function bookingInvoiceTotals(event:AppRecord,invoices:AppRecord[]) {
-  const current=invoices.filter(invoice=>invoice.kind==="invoice" && invoice.parent_id===event.id &&
-    invoice.customer_id===event.customer_id && invoice.location_id===event.location_id && ["open","overdue","paid"].includes(invoice.status));
+  const matching=invoices.filter(invoice=>invoiceForEvent(invoice,event));
+  const current=matching.filter(invoice=>["open","overdue","paid"].includes(invoice.status));
   const booking=current.filter(invoice=>isBookingInvoice(invoice,event));
   const additional=current.filter(invoice=>!isBookingInvoice(invoice,event));
+  const retained=matching.filter(invoice=>invoice.status==="void" && bookingStage(invoice))
+    .reduce((sum,invoice)=>sum+numberValue(invoice.data.paid_cents),0);
   return {
-    paid:booking.reduce((sum,invoice)=>sum+numberValue(invoice.data.paid_cents),0),
-    unbilled:Math.max(0,event.amount_cents-booking.reduce((sum,invoice)=>sum+invoice.amount_cents,0)),
+    paid:booking.reduce((sum,invoice)=>sum+numberValue(invoice.data.paid_cents),retained),
+    unbilled:Math.max(0,event.amount_cents-booking.reduce((sum,invoice)=>sum+invoice.amount_cents,retained)),
     additional:additional.reduce((sum,invoice)=>sum+Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents)),0),
   };
 }

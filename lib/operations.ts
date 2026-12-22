@@ -45,7 +45,8 @@ export async function recordDetails(profile:Profile,id:string) {
   }:undefined;
   const proposalAcceptances=row.kind==="event"?must(await db.from("app_proposal_acceptances")
     .select("signed_name,signed_at,digest,snapshot").eq("record_id",row.id).order("reviewed_version",{ascending:false})):undefined;
-  return {files,events,agreementHistory,proposalAcceptances,messages:must(messageResult) as MessageRow[],
+  const checkoutReady=row.kind==="invoice"?must(await db.rpc("app_invoice_checkout_ready",{p_record:row.id})):undefined;
+  return {files,events,agreementHistory,proposalAcceptances,checkoutReady,messages:must(messageResult) as MessageRow[],
     payments,creditsUsed:(must(creditResult) as unknown[]).length};
 }
 

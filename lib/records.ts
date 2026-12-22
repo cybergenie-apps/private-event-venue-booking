@@ -308,7 +308,7 @@ export async function prepareRecord(
     if (new Set(leaves).size!==leaves.length) throw new AppError("Choose rooms made up of different physical sections.");
     const guests = numberValue(data.guests);
     const roomLimit = resources.reduce((sum,id) => sum + numberValue(references.get(id)?.data.guest_capacity),0);
-    if (roomLimit && guests > roomLimit) throw new AppError("The selected spaces do not fit this group.");
+    if (roomLimit && guests > roomLimit) throw new AppError("The selected spaces do not fit this group.",409,"CAPACITY");
     const newWindow=!previous || previous.starts_at!==start || previous.ends_at!==end ||
       JSON.stringify(previous.data.spaces)!==JSON.stringify(data.spaces) || previous.status==="tentative" || previous.status==="draft";
     if (start && end && newWindow && !(data.room_override===true && data.room_override_by) &&

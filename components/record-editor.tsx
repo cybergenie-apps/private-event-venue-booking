@@ -21,7 +21,7 @@ type Props = {
   onClose:()=>void;onSave:(row:AppRecord)=>Promise<void>;onConvert:(row:AppRecord,action:Conversion)=>void;
   onOpen:(row:AppRecord)=>void;reload:()=>Promise<unknown>;
 };
-type Details = {files:FileRow[];events:EventRow[];messages:MessageRow[];payments:Charge[];creditsUsed?:number;view?:PortalView};
+type Details = {files:FileRow[];events:EventRow[];messages:MessageRow[];payments:Charge[];creditsUsed?:number;view?:PortalView;checkoutReady?:boolean};
 type Checkout = {payment:string;amount:number;mode:"demo" | "stripe";url:string|null};
 
 function beginning(entity:Entity,record?:AppRecord,initial?:RecordDraft) {
@@ -214,7 +214,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     : entity.states;
   const related = id ? records.filter((row)=>row.parent_id===id || row.data.asset===id || row.data.plan===id ||
     row.data.preventive===id || record?.kind==="customer"&&row.customer_id===id).slice(0,25) : [];
-  const checkoutAllowed=record?venueInvoiceCheckoutAllowed(record,records.find(row=>row.id===record.parent_id)):false;
+  const checkoutAllowed=record?venueInvoiceCheckoutAllowed(record,records.find(row=>row.id===record.parent_id)) && detail?.checkoutReady!==false:false;
   const tabs = ["details", ...(id ? ["activity"] : []),
     ...(id && operator && ["inquiry","event","invoice"].includes(entity.key) ? ["customer"] : []),
     ...(id && operator && entity.key==="event" ? ["event_tasks"] : [])];

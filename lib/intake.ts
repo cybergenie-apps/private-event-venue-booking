@@ -258,20 +258,21 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   data.payment_status = row.data.payment_status ?? null;
   const invoices = row.kind==="event" && row.customer_id ? (must(await db.from("app_records")
     .select("id,title,kind,status,amount_cents,data,customer_id,parent_id,location_id").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
-    .in("status",["open","overdue","paid"]).order("created_at"))??[]).filter(invoice=>invoice.location_id===row.location_id) as AppRecord[] : [];
+    .in("status",["open","overdue","paid","void"]).order("created_at"))??[]).filter(invoice=>invoice.location_id===row.location_id) as AppRecord[] : [];
   const acceptedProposal=row.kind==="event" && ["accepted","confirmed","completed"].includes(row.status)
     ? must(await db.rpc("app_current_proposal_acceptance",{p_record:row.id})) as ProposalAcceptance|null : null;
   const venueName=reviewed?.snapshot.venue??(row.location_id?await recordById(db,row.location_id)
     .then(location=>location.kind==="location"?location.title:null).catch(()=>null):null);
   const totals=row.kind==="event"?bookingInvoiceTotals(row,invoices):null;
   const parent=row.kind==="invoice" && row.parent_id ? await recordById(db,row.parent_id).catch(()=>undefined) : undefined;
-  const eligible=venueInvoiceCheckoutAllowed(row,parent);
+  const eligible=venueInvoiceCheckoutAllowed(row,parent) && (row.kind!=="invoice" || must(await db.rpc("app_invoice_checkout_ready",{p_record:row.id})));
+  const bookingReview=row.kind==="event" && invoices.some(invoice=>invoice.status==="void" && invoice.data.payment_status==="needs_review");
   return {
     ...(totals?{unbilled_cents:totals.unbilled,additional_balance_cents:totals.additional}:{}),
-    ...(row.data.payment_status==="needs_review"?{paymentNotice:"The venue is reviewing a payment on this invoice."}:
+    ...(row.data.payment_status==="needs_review" || bookingReview?{paymentNotice:row.kind==="event"?"The venue is reviewing a booking payment.":"The venue is reviewing a payment on this invoice."}:
       !eligible?{paymentNotice:"This invoice is unavailable for checkout. Contact the venue."}:{}),
     ...(reviewed ? {review:{version:reviewed.version,digest:reviewed.digest}} : {}),
-    invoices:invoices.map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
+    invoices:invoices.filter(invoice=>invoice.status!=="void").map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
     id:row.id,kind:row.kind,title:row.title,status:expired ? "expired" : row.status,amount_cents:row.amount_cents,
     paid_cents:totals?.paid??numberValue(row.data.paid_cents),hold_until:row.hold_until,starts_at:row.starts_at,ends_at:row.ends_at,data,

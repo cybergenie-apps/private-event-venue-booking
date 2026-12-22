@@ -23,6 +23,9 @@ declare
 begin
   select * into previous from public.app_records where id = rid for update;
   if previous.id is not null then
+    if previous.kind='invoice' and previous.status<>'void' and p_row->>'status'='void' and not public.app_invoice_can_void(rid) then
+      raise exception 'PAYMENT: Resolve open checkouts and reverse or refund received money before voiding this invoice.';
+    end if;
     if previous.kind='invoice' and previous.status in ('open','overdue','paid') and
       (previous.amount_cents is distinct from (p_row->>'amount_cents')::integer or
        previous.customer_id is distinct from (p_row->>'customer_id')::uuid or

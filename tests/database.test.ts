@@ -279,6 +279,7 @@ try {
     assert.equal(must(await db.rpc("app_apply_payment",event(firstPay,"paid",10000,initialIntent,paidEvent))),"paid");
     let bill=first(must(await db.from("app_records").select("*").eq("id",id).single()));
     assert.equal(bill.data.paid_cents,6000);assert.equal(bill.status,"overdue");
+    assert.match((await db.rpc("app_save_record",{p_actor:ownerId,p_row:{...bill,status:"void"}})).error?.message??"",/PAYMENT/);
     assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",4000,initialIntent,refundEvent))),"duplicate");
     must(await db.from("app_payments").insert({id:nextPay,record_id:id,purpose:"invoice",amount:4000,currency:"usd",target_status:"paid"}));
     assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",8000,initialIntent,refundEvent+"-later"))),"refunded");
@@ -311,6 +312,31 @@ try {
     must(await db.from("app_records").delete().eq("id",id));
   }
   console.log("✓ Reordered Stripe refunds, mixed ledger, invoice aging, and conflicting settlement review");
+}
+
+{
+  const event=randomUUID(),oldInvoice=randomUUID(),existingInvoice=randomUUID(),payment=randomUUID();
+  const customer=fixture.ids.member,location=fixture.ids.site;
+  must(await db.from("app_records").insert({id:event,kind:"event",status:"confirmed",title:"Synthetic legacy invoice booking",
+    customer_id:customer,location_id:location,amount_cents:50000,data:{deposit:10000}}));
+  must(await db.from("app_records").insert([
+    {id:oldInvoice,kind:"invoice",status:"void",title:"Synthetic historical void",parent_id:event,customer_id:customer,location_id:location,
+      amount_cents:10000,data:{invoice_stage:"deposit"}},
+    {id:existingInvoice,kind:"invoice",status:"open",title:"Synthetic later balance",parent_id:event,customer_id:customer,location_id:location,
+      amount_cents:40000,data:{invoice_stage:"balance"}},
+  ]));
+  must(await db.from("app_payments").insert({id:payment,record_id:oldInvoice,purpose:"invoice",amount:4000,currency:"usd",
+    status:"paid",paid_at:new Date().toISOString(),provider_intent:"pi_legacy_"+payment,received_amount:4000,received_currency:"usd"}));
+  const history=first(must(await db.rpc("app_reconcile_invoice",{p_record:oldInvoice})) as AppRecord);
+  assert.equal(history.data.paid_cents,4000);assert.equal(history.data.payment_status,"needs_review");
+  assert.equal(must(await db.rpc("app_invoice_checkout_ready",{p_record:existingInvoice})),false);
+  const issue={p_event:event,p_actor:ownerId,p_stage:"deposit",p_key:randomUUID(),p_due:new Date().toISOString().slice(0,10),
+    p_extra:0,p_description:"",p_scheduled:false};
+  assert.match((await db.rpc("app_issue_venue_invoice",issue)).error?.message??"",/PAYMENT/);
+  assert.equal(must(await db.rpc("app_apply_payment",{p_event_id:"evt_legacy_"+payment,p_payment:payment,p_category:"refund",p_amount:4000,
+    p_currency:"usd",p_checkout:null,p_intent:"pi_legacy_"+payment,p_subscription:null})),"refunded");
+  assert.equal(must(await db.rpc("app_invoice_checkout_ready",{p_record:existingInvoice})),true);
+  console.log("✓ Historical void with retained receipts requires reconciliation before replacement collection");
 }
 
 {
@@ -396,13 +422,16 @@ try {
   assert.equal(must(await db.rpc("app_apply_payment",callback)),"needs_review");
   const late=first(must(await db.from("app_records").select("data").eq("id",deposit.id).single()));
   assert.equal(late.data.payment_status,"needs_review");
+  const tentativeFixtures:{id:string;guests:number}[]=[];
   for (const guests of [10,30]) {
     const tentative=randomUUID(),addendum=randomUUID(),invitation=randomUUID();
+    tentativeFixtures.push({id:tentative,guests});
     const proposedStart=new Date(Date.parse(start)+86400000).toISOString();
     const proposedEnd=new Date(Date.parse(end)+86400000).toISOString();
     must(await db.from("app_records").insert({id:tentative,kind:"event",status:"tentative",title:"Synthetic tentative event",
       customer_id:customer,location_id:fixture.ids.site,starts_at:proposedStart,ends_at:proposedEnd,
-      data:{spaces:[room],guests,timezone:"America/Los_Angeles"}}));
+      data:{spaces:[room],guests,timezone:"America/Los_Angeles",location:fixture.ids.site,customer,
+        starts_at:proposedStart,ends_at:proposedEnd}}));
     must(await db.from("app_records").insert({id:addendum,kind:"agreement",status:"draft",title:"Synthetic tentative addendum",
       parent_id:tentative,customer_id:customer,location_id:fixture.ids.site,data:{agreement_type:"Addendum",terms:"Review the planned room",
         new_start:proposedStart,new_end:proposedEnd,new_spaces:[room]}}));
@@ -418,7 +447,13 @@ try {
     assert.equal(must(await db.from("app_allocations").select("record_id").eq("record_id",tentative))?.length,0);
     assert.equal(first(must(await db.from("app_records").select("status").eq("id",tentative).single())).status,"tentative");
   }
-  console.log("✓ Room capacity recheck, commercial snapshot, accepted history, and late deposit settlement");
+  const {promoteVenueHolds}=await import("../lib/venue-schedule");
+  await promoteVenueHolds();
+  for(const candidate of tentativeFixtures) {
+    const current=first(must(await db.from("app_records").select("status").eq("id",candidate.id).single()));
+    assert.equal(current.status,candidate.guests===10?"held":"tentative");
+  }
+  console.log("✓ Room capacity recheck, tentative hold promotion, commercial snapshot, accepted history, and late deposit settlement");
 }
 
 {

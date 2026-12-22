@@ -183,6 +183,8 @@ test("booking totals distinguish booking invoices, extras and amounts not yet in
   assert.deepEqual(bookingInvoiceTotals(event,[deposit,invoice("installment",3000,1000),invoice("extra",1000,250),
     invoice("balance",5000,5000,"other"),invoice("deposit",5000,0,event.customer_id,"void")]),
     {paid:3000,unbilled:4000,additional:750});
+  assert.deepEqual(bookingInvoiceTotals(event,[deposit,invoice("installment",3000,1000,event.customer_id,"void")]),
+    {paid:3000,unbilled:6000,additional:0});
   assert.equal(venueInvoiceCheckoutAllowed(deposit,event),true);
   assert.equal(venueInvoiceCheckoutAllowed(deposit,{...event,status:"expired"}),false);
   assert.equal(venueInvoiceCheckoutAllowed(invoice("extra",1000,0),{...event,status:"cancelled"}),true);

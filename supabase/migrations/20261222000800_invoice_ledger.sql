@@ -39,10 +39,23 @@ begin
 end;
 $$;
 
+create function public.app_invoice_can_void(p_record uuid) returns boolean
+language sql stable set search_path=public,pg_catalog as $$
+  select not exists(select 1 from public.app_payments where record_id=p_record and
+    (status in ('open','issue') or review_required or (status in ('paid','refunded') and amount>refunded)));
+$$;
+
+create function public.app_booking_void_requires_review(p_event uuid) returns boolean
+language sql stable set search_path=public,pg_catalog as $$
+  select exists(select 1 from public.app_records where parent_id=p_event and kind='invoice' and status='void'
+    and data->>'invoice_stage' in ('deposit','balance','installment') and not public.app_invoice_can_void(id));
+$$;
+
 create function public.app_invoice_checkout_ready(p_record uuid) returns boolean
 language sql stable set search_path=public,pg_catalog as $$
   select coalesce((select item.kind<>'invoice' or item.parent_id is null or (
     booking.kind='event' and booking.customer_id=item.customer_id and booking.location_id is not distinct from item.location_id and
+    (coalesce(item.data->>'invoice_stage','') not in ('deposit','balance','installment') or not public.app_booking_void_requires_review(booking.id)) and
     (item.data->>'invoice_stage' is distinct from 'deposit' or
       (booking.status in ('accepted','confirmed','completed') and (booking.hold_until is null or booking.hold_until>now()))))
     from public.app_records item left join public.app_records booking on booking.id=item.parent_id where item.id=p_record),false);
@@ -61,6 +74,7 @@ begin
   if item.id is null then return null; end if;
   select coalesce(sum(amount-refunded) filter (where status in ('paid','refunded')),0)::integer,
     coalesce(bool_or(status='issue' or review_required),false) into posted,review from public.app_payments where record_id=item.id;
+  review:=review or (item.status='void' and not public.app_invoice_can_void(item.id));
   due:=(item.data->>'due_on')::date;
   next_status:=case when item.status in ('open','overdue','paid') then
     case when item.amount_cents>0 and posted>=item.amount_cents then 'paid'
@@ -103,8 +117,10 @@ language sql set search_path=public,pg_catalog as $$
 $$;
 
 revoke all on function public.app_lock_billing_record(uuid),public.app_invoice_checkout_ready(uuid),
+  public.app_invoice_can_void(uuid),public.app_booking_void_requires_review(uuid),
   public.app_reconcile_invoice(uuid),public.app_remember_stripe_refund(text,integer,text) from public,anon,authenticated;
 grant execute on function public.app_lock_billing_record(uuid),public.app_invoice_checkout_ready(uuid),
+  public.app_invoice_can_void(uuid),public.app_booking_void_requires_review(uuid),
   public.app_reconcile_invoice(uuid),public.app_remember_stripe_refund(text,integer,text) to service_role;
 
 create or replace function public.app_begin_payment(p_record uuid,p_version integer,p_purpose text,p_amount integer,
@@ -435,6 +451,9 @@ begin
     raise exception 'PAYMENT: Accept the event and select a customer before issuing an invoice.';
   end if;
   if p_stage not in ('deposit','balance','extra','installment') then raise exception 'PAYMENT: Choose an invoice type.'; end if;
+  if p_stage<>'extra' and public.app_booking_void_requires_review(booking.id) then
+    raise exception 'PAYMENT: Resolve the payments on the voided booking invoice before issuing another.';
+  end if;
   if p_stage in ('deposit','balance') then
     select * into invoice from public.app_records where kind='invoice' and parent_id=booking.id
       and customer_id=booking.customer_id and location_id is not distinct from booking.location_id and data->>'invoice_stage'=p_stage and status<>'void' order by created_at limit 1;
@@ -502,7 +521,8 @@ begin
     perform public.app_flag_intent_conflict(conflicting);
   end loop;
   for invoice in select r.id from public.app_records r where r.kind='invoice'
-    and exists(select 1 from public.app_payments p where p.record_id=r.id and p.paid_at is not null) loop
+    and (exists(select 1 from public.app_payments p where p.record_id=r.id and p.paid_at is not null) or
+      (r.status='void' and not public.app_invoice_can_void(r.id))) loop
     perform public.app_reconcile_invoice(invoice);
   end loop;
 end;
