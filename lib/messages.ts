@@ -36,17 +36,9 @@ export async function queueMessage(
       throw new AppError("SMS can contain up to 1,600 characters including the customer link and opt-out text.");
     }
   }
-  if (token) {
-    must(await db.from("app_portal_links").insert({
-      token_hash: tokenHash(token),
-      record_id: row.id,
-      expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
-    }));
-  }
   const fields = {record_id:row.id,channel:input.channel,recipient,subject:input.subject,body:body.slice(0,4000),
     due_at:input.due ?? new Date().toISOString(),dedup_key:input.dedup ?? null,invoice_due:input.invoiceDue ?? null,expected_hold:input.expectedHold??null};
-  if (input.dedup) must(await db.from("app_messages").upsert(fields,{onConflict:"dedup_key",ignoreDuplicates:true}));
-  else must(await db.from("app_messages").insert(fields));
+  must(await db.rpc("app_queue_guest_message",{p_record:row.id,p_version:row.version,p_fields:fields,p_hash:token ? tokenHash(token) : null}));
   return {status:"queued"};
 }
 
@@ -113,6 +105,7 @@ async function deliver(job: MessageRow): Promise<Delivery | null> {
       return {status:"suppressed",id:null};
     }
   }
+  if (!must(await db.rpc("app_message_current",{p_message:job.id}))) return {status:"suppressed",id:null};
   const mode = integrationsMode();
   if (mode === "demo") return {status:"simulated",id:"local-"+job.id};
   if (mode !== "live") return {status:"suppressed",id:null};

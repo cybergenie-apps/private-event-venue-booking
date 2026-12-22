@@ -171,3 +171,61 @@ try {
   must(await db.from("app_payments").delete().eq("record_id",invoice.id));
   must(await db.from("app_records").delete().eq("id",invoice.id));
 }
+
+{
+  const a=randomUUID(), b=randomUUID(), booking=randomUUID(), bill=randomUUID(), agreement=randomUUID();
+  const key=randomUUID(), billKey=randomUUID(), invitation=randomUUID(), corrected=randomUUID();
+  const expiry=new Date(Date.now()+600000).toISOString();
+  const email="guest-access-a@example.test", revised="guest-access-corrected@example.test";
+  const people=[{id:a,kind:"customer",status:"active",title:"Synthetic contact A",data:{email}},
+    {id:b,kind:"customer",status:"active",title:"Synthetic contact B",data:{email:"guest-access-b@example.test"}}];
+  const grant=(id:string,hash:string,source?:string)=>db.rpc("app_issue_guest_link",{
+    p_record:id,p_version:1,p_hash:hash,p_expires:expiry,p_source:source??null,
+  });
+  const read=(hash:string)=>db.rpc("app_require_guest",{p_token:hash});
+  try {
+    must(await db.from("app_records").insert(people));
+    must(await db.from("app_records").insert({id:booking,kind:"event",status:"proposed",title:"Synthetic guest access",customer_id:a}));
+    must(await db.from("app_records").insert([
+      {id:bill,kind:"invoice",status:"open",title:"Synthetic invoice",customer_id:a,parent_id:booking},
+      {id:agreement,kind:"agreement",status:"draft",title:"Synthetic agreement",customer_id:a,parent_id:booking},
+    ]));
+    must(await grant(booking,key));must(await grant(bill,billKey,key));
+    assert.equal(first(must(await read(key))).id,booking);
+    assert.equal(first(must(await read(billKey))).id,bill);
+    assert.ok((await guest.rpc("app_require_guest",{p_token:key})).error);
+    must(await db.rpc("app_queue_guest_message",{p_record:booking,p_version:1,p_fields:{
+      channel:"email",recipient:email,subject:"Synthetic queued update",body:"Synthetic reminder",dedup_key:key,
+    }}));
+    const queued=first(must(await db.from("app_messages").update({status:"sending"}).eq("dedup_key",key).select("id").single()));
+    assert.equal(must(await db.rpc("app_message_current",{p_message:queued.id})),true);
+    const issue=async(version:number,recipient:string,hash:string)=>must(await db.rpc("app_send_venue_agreement",{
+      p_agreement:agreement,p_actor:ownerId,p_version:version,p_digest:"fixture",
+      p_signers:[{email:recipient,role:"Customer",hash,url:"https://example.test/review"}],
+    }));
+    await issue(1,email,invitation);
+    must(await db.from("app_records").update({data:{email:revised}}).eq("id",a));
+    assert.ok((await read(key)).error);
+    assert.equal(must(await db.rpc("app_message_current",{p_message:queued.id})),false);
+    assert.equal(must(await db.rpc("app_venue_signing_code",{p_token:invitation,p_proof:"synthetic",p_text:"Synthetic"})),"unavailable");
+    await issue(2,revised,corrected);
+    const pending=first(must(await db.from("app_venue_signers").select("email").eq("agreement_id",agreement).single()));
+    assert.equal(pending.email,revised);
+    const next=randomUUID();
+    must(await grant(booking,next));
+    must(await db.from("app_records").update({customer_id:b}).eq("id",booking));
+    for (const hash of [next,billKey]) assert.ok((await read(hash)).error);
+    assert.ok((await db.rpc("app_guest_message",{p_token:next,p_record:booking,p_version:1,p_message:"Synthetic"})).error);
+    assert.equal(must(await db.rpc("app_venue_signing_code",{p_token:corrected,p_proof:"synthetic",p_text:"Synthetic"})),"unavailable");
+    must(await db.from("app_records").update({customer_id:a}).eq("id",booking));
+    assert.ok((await read(next)).error,"A reassignment back does not restore expired audience grants.");
+    must(await grant(booking,randomUUID()));
+  } finally {
+    must(await db.from("app_messages").delete().in("record_id",[booking,agreement,bill]));
+    must(await db.from("app_venue_signers").delete().eq("agreement_id",agreement));
+    must(await db.from("app_records").delete().in("id",[agreement,bill]));
+    must(await db.from("app_records").delete().eq("id",booking));
+    must(await db.from("app_records").delete().in("id",[a,b]));
+  }
+  console.log("✓ Guest audience lifecycle, document access, and queued recipient validation");
+}

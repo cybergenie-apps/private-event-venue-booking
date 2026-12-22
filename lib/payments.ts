@@ -4,7 +4,7 @@ import { admin, appOrigin, first, integrationsMode, must } from "./database";
 import { allowedPayments } from "./payment-rules";
 import { assertManager, assertReader, entityFor, recordById } from "./records";
 import { AppError } from "./validation";
-import { portalRecord } from "./intake";
+import { portalRecord,tokenHash } from "./intake";
 
 function stripeClient() {
   const key = integrationsMode() === "demo" ? "sk_test_local" : process.env.STRIPE_SECRET_KEY;
@@ -46,7 +46,8 @@ export async function beginCheckout(
   const db = admin();
   const stripe = stripeClient();
   if (mode !== "demo") webhookSecret();
-  const charge = first(must(await db.rpc("app_begin_payment",{
+  const charge = first(must(await db.rpc(input.token ? "app_begin_guest_payment" : "app_begin_payment",{
+    ...(input.token ? {p_token:tokenHash(input.token)} : {}),
     p_record:row.id,p_version:row.version,p_purpose:rule.purpose,p_amount:rule.amount,
     p_period:period,p_target:rule.target ?? null,
   })) as Charge | Charge[]);
@@ -86,15 +87,16 @@ type PaymentEvent = {
   timestamp: number;
 };
 
-async function applyPaymentEvent(id: string, payload: PaymentEvent) {
+async function applyPaymentEvent(id: string, payload: PaymentEvent, guestToken?:string) {
   const db = admin();
-  return must(await db.rpc("app_apply_payment",{
+  return must(await db.rpc(guestToken ? "app_guest_demo_payment" : "app_apply_payment",{
+    ...(guestToken ? {p_token:tokenHash(guestToken)} : {}),
     p_event_id:id,p_payment:payload.payment,p_category:payload.category,p_amount:payload.amount,
     p_currency:payload.currency,p_checkout:payload.checkout,p_intent:payload.intent,p_subscription:payload.subscription,p_occurred_at:payload.timestamp,
   })) as string;
 }
 
-export async function handleStripeWebhook(raw: string, signature: string) {
+export async function handleStripeWebhook(raw: string, signature: string, guestToken?:string) {
   let event: Stripe.Event;
   try {
     event = stripeClient().webhooks.constructEvent(raw,signature,webhookSecret());
@@ -115,7 +117,7 @@ export async function handleStripeWebhook(raw: string, signature: string) {
       payment,category:event.type === "checkout.session.expired" ? "expired" : "paid",
       amount:session.amount_total ?? 0,currency:session.currency ?? "",checkout:session.id,
       intent:identifier(session.payment_intent),subscription:identifier(session.subscription),timestamp:event.created ?? 0,
-    });
+    },guestToken);
   }
   if (event.type === "charge.refunded") {
     const charge = event.data.object;
@@ -157,7 +159,7 @@ export async function completeDemoPayment(input: {payment:string;id?:string;toke
       metadata:{payment_id:payment.id}}},
   });
   const signature = stripeClient().webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret()});
-  return {result:await handleStripeWebhook(raw,signature)};
+  return {result:await handleStripeWebhook(raw,signature,input.token)};
 }
 
 export async function refundPayment(record: AppRecord,paymentId:string,requested:number | undefined,profile:Profile) {

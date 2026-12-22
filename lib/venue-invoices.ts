@@ -29,8 +29,8 @@ export async function venueInvoiceLink(sourceToken:string,id:string) {
     throw new AppError("This invoice is unavailable.",404);
   }
   const token=newToken();
-  must(await db.from("app_portal_links").insert({token_hash:tokenHash(token),record_id:invoice.id,
-    expires_at:new Date(Date.now()+20*60000).toISOString()}));
+  must(await db.rpc("app_issue_guest_link",{p_record:invoice.id,p_version:invoice.version,p_hash:tokenHash(token),
+    p_expires:new Date(Date.now()+20*60000).toISOString(),p_source:tokenHash(sourceToken)}));
   return {url:"/portal/"+token};
 }
 

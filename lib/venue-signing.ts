@@ -51,9 +51,8 @@ export async function sendVenueAgreement(profile:Profile,input:unknown) {
 
 async function signer(token:string) {
   const db=admin();
-  const data=must(await db.from("app_venue_signers").select("agreement_id,signer_role,signed_name,expires_at,declined_at")
-    .eq("token_hash",tokenHash(token)).maybeSingle());
-  if (!data || Date.parse(data.expires_at)<=Date.now()) throw new AppError("This signing link is no longer available.",404);
+  const data=must(await db.rpc("app_signer_current",{p_token:tokenHash(token)}));
+  if (!data?.agreement_id || Date.parse(data.expires_at)<=Date.now()) throw new AppError("This signing link is no longer available.",404);
   return {db,data};
 }
 
