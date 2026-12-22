@@ -65,6 +65,8 @@ export type MessageRow = {
   provider_id: string | null;
   attempts: number;
   expected_hold?:string|null;
+  portal_hash?:string|null;
+  challenge_id?:string|null;
   invoice_due?: string | null;
 };
 export type Charge = {

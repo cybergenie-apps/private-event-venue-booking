@@ -167,6 +167,12 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
       {notice ? <p className="notice" role="status">{notice}</p>:null}
       {tab==="event_tasks" && record ? <EventTasks event={record} records={records} zone={stringValue(record.data.timezone) || zone} onOpen={onOpen} reload={reload}/> : null}
       {tab==="details" ? <>
+        {record?.kind==="customer" && operator ? <p className="notice">
+          {record.data.identity_state==="provisional" ? "Confirm the contact’s identity and email before sharing bookings." :
+            record.data.identity_state==="verified" ? "Email verified for this contact." :
+            record.data.identity_state==="staff_confirmed" ? "Contact confirmed by venue staff." : "Confirm contact details when needed."}
+          {record.data.sms_consent===true && !record.data.sms_consent_recorded_at?" Text consent needs destination confirmation.":""}
+        </p>:null}
         {editable ? <form id="record-form" onSubmit={save}>
           <div className="form-grid">
             <label className="field"><span>Name</span><input required value={title} maxLength={180} readOnly={!operator}

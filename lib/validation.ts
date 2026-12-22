@@ -35,6 +35,7 @@ export const intakeSchema = z.object({
   smsConsent: z.boolean().default(false),
   waitlist: z.boolean().default(false),
   passToken: z.string().max(150).optional(),
+  verificationCode:z.string().regex(/^\d{6}$/,"Enter the six-digit email code.").optional(),
 });
 export type IntakeInput = z.infer<typeof intakeSchema>;
 

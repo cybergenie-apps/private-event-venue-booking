@@ -1,9 +1,10 @@
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { Intake, AppRecord, FieldValue, Profile, PublicOffer, PortalView, RecordData } from "./model";
 import { labelFor, numberValue, stringValue } from "./model";
-import { admin, appOrigin, first, must, type AdminClient } from "./database";
+import { admin, appOrigin, first, integrationsMode, must, type AdminClient } from "./database";
 import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
+import { privacyNoticeUrl,smsNoticeVersion,smsPurpose } from "./consent";
 import { allowedPayments } from "./payment-rules";
 
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -50,7 +51,7 @@ export async function publicCatalog() {
       id:row.id,kind:row.kind,title:row.title,activity:stringValue(row.data.activity),amount:row.amount_cents,
     })));
   }
-  return {catalog,options};
+  return {catalog,options,verificationAvailable:verificationAvailable()};
 }
 
 export async function portalRecord(db: AdminClient, token: string) {
@@ -64,6 +65,10 @@ export async function createPortalLink(profile: Profile, id: string) {
   assertReader(profile,row);
   if (profile.role === "vendor" || profile.role === "customer") throw new AppError("A manager can share a customer link.",403,"ACCESS");
   if (!["inquiry","event","invoice"].includes(row.kind)) throw new AppError("Choose a workflow record to share.");
+  if (row.kind!=="inquiry" && row.customer_id) {
+    const contact=await recordById(db,row.customer_id);
+    if (contact.data.identity_state==="provisional") throw new AppError("Confirm the contact’s identity and email before sharing this booking.",409,"CONSENT");
+  }
   const token = newToken();
   const expires = new Date(Date.now() + 30*86400000).toISOString();
   must(await db.rpc("app_issue_guest_link",{p_record:row.id,p_version:row.version,p_hash:tokenHash(token),p_expires:expires}));
@@ -78,11 +83,17 @@ function inputValue(value: unknown): FieldValue {
 function canonicalJson(value:unknown):string {
   if (Array.isArray(value)) return "["+value.map(canonicalJson).join(",")+"]";
   if (value && typeof value==="object") return "{"+Object.entries(value).filter(([,entry])=>entry!==undefined)
-    .sort(([left],[right])=>left.localeCompare(right)).map(([key,entry])=>JSON.stringify(key)+":"+canonicalJson(entry)).join(",")+"}";
+    .sort(([left],[right])=>left<right?-1:left>right?1:0).map(([key,entry])=>JSON.stringify(key)+":"+canonicalJson(entry)).join(",")+"}";
   return JSON.stringify(value);
 }
 
 type IntakeAck={id:string;status:string};
+type Verification={verification:"required";expiresAt:string};
+function verificationAvailable() {
+  const mode=integrationsMode();
+  return mode==="demo" || mode==="live" && !!process.env.RESEND_API_KEY && !!process.env.RESEND_FROM;
+}
+
 export async function submitIntake(input: IntakeInput,source:string|null=null) {
   const db = admin();
   const mode = modeFor(input.mode);
@@ -90,10 +101,17 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
   if ((!mode.catalog && input.offer) || (mode.catalog && !input.offer)) {
     throw new AppError("Choose an available option for this form.",409,"OFFER");
   }
+  const phone=input.phone ? e164(input.phone) : "";
+  if (input.phone && !phone) throw new AppError("Enter a valid phone number with country code.");
+  if (input.smsConsent && !phone) throw new AppError("Enter a mobile number to receive text updates.");
+  const {verificationCode,...submitted}=input;
+  if (verificationCode && mode.key!=="package") throw new AppError("This request does not use an email code.");
   const fingerprint=createHmac("sha256",linkSecret()).update(input.email).digest("hex");
-  const payloadHash=createHmac("sha256",linkSecret()).update(canonicalJson(input)).digest("hex");
+  const payloadHash=createHmac("sha256",linkSecret()).update(canonicalJson({...submitted,phone})).digest("hex");
+  const proof=(code:string)=>createHmac("sha256",linkSecret()).update("intake:"+input.requestId+":"+payloadHash+":"+code).digest("hex");
+  const sourceBucket=source ? createHmac("sha256",linkSecret()).update("source:"+source).digest("hex") : null;
   const token=createHmac("sha256",linkSecret()).update(input.requestId+":"+fingerprint+":"+payloadHash).digest("base64url");
-  const key={p_key:input.requestId,p_bucket:fingerprint,p_payload_hash:payloadHash,p_token_hash:tokenHash(token)};
+  const key={p_key:input.requestId,p_bucket:fingerprint,p_payload_hash:payloadHash,p_token_hash:tokenHash(token),p_proof:verificationCode?proof(verificationCode):null};
   const prior=must(await db.rpc("app_retry_intake",key)) as IntakeAck|null;
   if (prior) return {portal:"/portal/"+token,...prior};
   const data = Object.fromEntries(Object.entries(input.data).filter(([key]) => mode.fields.includes(key)));
@@ -112,8 +130,9 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
 
   if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
     if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
-    const room=await recordById(db,data.requested_spaces[0]);
-    if(room.kind!=="space"||room.status!=="active"||room.data.public!==true||!room.location_id)
+    const room=must(await db.from("app_records").select("*").eq("id",data.requested_spaces[0])
+      .eq("kind","space").eq("status","active").eq("data->>public","true").maybeSingle()) as AppRecord|null;
+    if(!room?.location_id)
       throw new AppError("This room is no longer published.",409);
     data.location=room.location_id;
   }else if(mode.kind==="inquiry") delete data.location;
@@ -168,25 +187,29 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
   if (mode.kind === "pass" && offer?.amount_cents === 0) status = "active";
   const rawTitle = input.title || (offer ? (mode.title ?? entity.label) + " · " + offer.title : entity.label + " from " + input.name);
   const title = rawTitle.slice(0,180);
-  const phone = input.phone ? e164(input.phone) : "";
-  if (input.phone && !phone) throw new AppError("Enter a valid phone number with country code.");
-  if (input.smsConsent && !phone) throw new AppError("Enter a mobile number to receive text updates.");
-  const run = async (nextStatus: string) => {
-    const prepared = await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status:nextStatus,data});
-    return must(await db.rpc("app_create_intake",{
-      ...key,p_source:source,p_contact:{name:input.name,email:input.email,phone,sms_consent:input.smsConsent},
-      p_row:prepared.row,p_resources:prepared.resources,p_quantity:prepared.quantity,p_credit:prepared.credit,
-      p_token_expires:new Date(Date.now()+30*86400000).toISOString(),p_portal_url:appOrigin()+"/portal/"+token,
-    })) as IntakeAck;
-  };
-  let row: IntakeAck;
-  try {
-    row = await run(status);
-  } catch (error) {
-    if (mode.waitlist && input.waitlist && error instanceof AppError && error.code === "CAPACITY") {
-      row = await run("waitlisted");
-    } else throw error;
+  const prepared=await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status,data});
+  if (prepared.row.starts_at && Date.parse(prepared.row.starts_at)<=Date.now()) {
+    throw new AppError("Choose a future date for your event.");
   }
+  if (mode.key==="package") {
+    if (!verificationAvailable()) throw new AppError("Email verification is unavailable. Send an inquiry for the venue to help.",503,"VERIFY_UNAVAILABLE");
+    if (!verificationCode) {
+      const code=String(randomInt(0,1000000)).padStart(6,"0");
+      return must(await db.rpc("app_request_intake_code",{
+        p_key:key.p_key,p_bucket:key.p_bucket,p_payload_hash:key.p_payload_hash,p_source:sourceBucket,p_email:input.email,
+        p_code_hash:proof(code),p_body:"Your venue booking verification code is "+code+". It expires in 15 minutes.",
+      })) as Verification;
+    }
+  }
+  const row=must(await db.rpc("app_create_intake",{
+    ...key,p_source:sourceBucket,p_contact:{name:input.name,email:input.email,phone,
+      sms_consent_requested:input.smsConsent,sms_consent_source:"public_form",sms_consent_purpose:smsPurpose,
+      sms_consent_notice:smsNoticeVersion,sms_consent_privacy_url:privacyNoticeUrl(),recorded_at:new Date().toISOString()},
+    p_row:prepared.row,p_resources:prepared.resources,p_quantity:prepared.quantity,p_credit:prepared.credit,
+    p_token_expires:new Date(Date.now()+30*86400000).toISOString(),p_portal_url:appOrigin()+"/portal/"+token,
+    p_offer:offer?.id??null,p_offer_version:offer?.version??null,
+  })) as IntakeAck|{verification:"invalid"};
+  if ("verification" in row) throw new AppError("The email code is incorrect or expired. Request a new code and try again.",409,"VERIFY_CODE");
   return {portal:"/portal/"+token,status:row.status,id:row.id};
 }
 

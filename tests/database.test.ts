@@ -229,3 +229,33 @@ try {
   }
   console.log("✓ Guest audience lifecycle, document access, and queued recipient validation");
 }
+
+{
+  const destination="synthetic-code-budget@example.test";
+  const ids=Array.from({length:4},()=>randomUUID());
+  const issue=(id:string,email=destination)=>db.rpc("app_request_intake_code",{
+    p_key:id,p_bucket:"synthetic-code-bucket",p_payload_hash:"synthetic-payload",p_source:null,p_email:email,
+    p_code_hash:"synthetic-proof",p_body:"Synthetic message",
+  });
+  try {
+    assert.equal((await guest.rpc("app_request_intake_code",{
+      p_key:ids[0],p_bucket:"fixture",p_payload_hash:"fixture",p_source:null,p_email:destination,p_code_hash:"fixture",p_body:"Fixture",
+    })).error!==null,true);
+    const one=must(await issue(ids[0]));
+    assert.deepEqual(must(await issue(ids[0])),one);
+    must(await issue(ids[1]));must(await issue(ids[2]));
+    assert.match((await issue(ids[3])).error?.message??"",/RATE_LIMIT/);
+    const verify=(proof:string)=>db.rpc("app_intake_code_valid",{p_key:ids[0],p_bucket:"synthetic-code-bucket",
+      p_payload_hash:"synthetic-payload",p_email:destination,p_proof:proof});
+    for(let attempt=0;attempt<5;attempt++) assert.equal(must(await verify("incorrect")),false);
+    assert.equal(must(await verify("synthetic-proof")),false);
+    must(await db.from("app_intake_challenges").update({expires_at:new Date(Date.now()-1000).toISOString()}).eq("id",ids[1]));
+    assert.equal(must(await db.rpc("app_intake_code_valid",{p_key:ids[1],p_bucket:"synthetic-code-bucket",
+      p_payload_hash:"synthetic-payload",p_email:destination,p_proof:"synthetic-proof"})),false);
+  } finally {
+    must(await db.from("app_messages").delete().in("challenge_id",ids));
+    // Challenge rows are private synthetic test data. The service role retains
+    // their history in normal operation.
+  }
+  console.log("✓ Email challenge retry, attempt limit, expiration and role boundary");
+}

@@ -126,6 +126,13 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
     await expect(guest.getByRole("heading",{name:"Inquiry from Avery Event"})).toBeVisible();
 
     await signIn(page);
+    const all=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+    const inquiry=all.find(row=>row.kind==="inquiry"&&row.title==="Inquiry from Avery Event")!;
+    const person=all.find(row=>row.id===inquiry.customer_id)!;
+    const confirmed=await page.request.post("/api/record",{data:{id:person.id,kind:person.kind,title:person.title,
+      version:person.version,data:{confirm_identity:true}}});
+    expect(confirmed.ok(),await confirmed.text()).toBeTruthy();
+    await page.reload();
     await chooseRow(page,"inquiry","Inquiry from Avery Event");
     await dialog(page).getByRole("button",{name:"Create event from inquiry",exact:false}).click();
     await dialog(page).getByLabel("Name",{exact:true}).fill("Avery private dinner");
@@ -653,4 +660,45 @@ test("public intake retries preserve the original acknowledgement and notificati
   expect(must(await db.from("app_portal_links").select("record_id").eq("record_id",result.id))).toHaveLength(1);
   must(await db.from("app_intake").update({retry_until:new Date(Date.now()-1000).toISOString()}).eq("id",data.requestId));
   expect((await page.request.post("/api/intake",{data})).status()).toBe(409);
+});
+
+testWithGuest("package holds require the invited email and preserve returning contact details",async ({guest})=>{
+  const {admin,first,must}=await import("../../lib/database");
+  const db=admin();
+  const email=uniqueEmail("verified");
+  const contactId=randomUUID();
+  must(await db.from("app_records").insert({id:contactId,kind:"customer",title:"Returning guest",status:"active",
+    data:{email,phone:"+14155550181",identity_state:"verified",identity_email:email}}));
+  const inquiry=await guest.request.post("/api/intake",{data:{requestId:randomUUID(),mode:"inquiry",name:"Unverified fixture",
+    email,phone:"+14155550182",smsConsent:true,data:{guests:10}}});
+  expect(inquiry.ok(),await inquiry.text()).toBeTruthy();
+  const provisional=first(must(await db.from("app_records").select("customer_id").eq("id",(await inquiry.json()).id).single()));
+  expect(provisional.customer_id).not.toBe(contactId);
+  await guest.goto("/request?mode=package&offer="+fixture.ids.offer);
+  await contact(guest,"Returning guest",email);
+  const start=new Date(Date.parse(fixture.unusedAt)+7*86400000).toISOString();
+  const end=new Date(Date.parse(fixture.unusedEnd)+7*86400000).toISOString();
+  await guest.getByLabel("Starts at",{exact:true}).fill(localInput(start,zone));
+  await guest.getByLabel("Ends at",{exact:true}).fill(localInput(end,zone));
+  await guest.getByRole("button",{name:"Email verification code"}).click();
+  await expect(guest.getByLabel("Email verification code",{exact:true})).toBeVisible();
+  const pending=first(must(await db.from("app_messages").select("body,challenge_id").eq("recipient",email)
+    .eq("subject","Venue booking verification code").single()));
+  expect(must(await db.from("app_intake").select("id").eq("id",pending.challenge_id))).toHaveLength(0);
+  const code=pending.body.match(/\b\d{6}\b/)?.[0];
+  expect(code).toBeTruthy();
+  await guest.getByLabel("Email verification code",{exact:true}).fill(code==="000000"?"111111":"000000");
+  await guest.getByRole("button",{name:"Verify and hold package"}).click();
+  await expect(guest.getByRole("alert")).toContainText("incorrect or expired");
+  await guest.getByLabel("Email verification code",{exact:true}).fill(code!);
+  await guest.getByRole("button",{name:"Verify and hold package"}).click();
+  await expect(guest).toHaveURL(/\/portal\//);
+  const booking=first(must(await db.from("app_intake").select("record_id").eq("id",pending.challenge_id).single()));
+  const event=first(must(await db.from("app_records").select("customer_id,status,hold_until").eq("id",booking.record_id).single()));
+  expect(event.customer_id).toBe(contactId);
+  expect(event.status).toBe("proposed");
+  expect(Date.parse(event.hold_until)-Date.now()).toBeGreaterThan(23*3600000);
+  const person=first(must(await db.from("app_records").select("data").eq("id",contactId).single()));
+  expect(person.data.phone).toBe("+14155550181");
+  expect(must(await db.from("app_allocations").select("record_id").eq("record_id",booking.record_id))).toHaveLength(1);
 });

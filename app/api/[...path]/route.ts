@@ -3,6 +3,7 @@ import { importMapped,undoVenueImport,venueImportSettings } from "@/lib/venue-im
 import { applyTaskTemplate } from "@/lib/task-templates";
 import { repeatVenueEvent } from "@/lib/venue-repeats";
 import { timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { z } from "zod";
 import { sendVenueAgreement,venueSigningAction,viewVenueAgreement } from "@/lib/venue-signing";
 import { editVenueFeed,listVenueFeeds,readVenueFeed,venueCalendarInvite } from "@/lib/venue-feeds";
@@ -141,7 +142,8 @@ async function handlePost(request:Request, path:string[]) {
   if (action === "auth") return doAuth(input);
   if (action === "intake") {
     const data = parse(intakeSchema,input);
-    const saved = await submitIntake(data);
+    const forwarded=process.env.VERCEL==="1" ? request.headers.get("x-vercel-forwarded-for") : null;
+    const saved = await submitIntake(data,forwarded && isIP(forwarded) ? forwarded : null);
     return appResponse(saved,201);
   }
   if (action === "portal") {

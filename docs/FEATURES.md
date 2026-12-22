@@ -27,7 +27,7 @@ Self-hostable private-event sales, schedules, proposals, and event orders. Start
 
 ## Daily work
 
-- Capture public inquiries and fixed-package holds. Track lead source, guest count, location, space, and follow-up.
+- Capture provisional public inquiries and email-verified fixed-package holds. Track lead source, guest count, location, space, and follow-up.
 - Convert inquiries to events. Hold one or more spaces against a shared calendar, prepare menus and packages, and coordinate setup, food service, and event tasks.
 - Share itemized proposals with taxes, fees, contracts, and customer acceptance. Record the typed name and time in the activity log. Collect a deposit or remaining balance through Stripe and print a banquet event order with linked work.
 - Track active inquiries, held dates, confirmed events, booked payments, and recurring work from the workspace and reports.
@@ -77,7 +77,7 @@ The event team can apply a template and open each newly linked task.
 ## Shared features
 
 - Private staff workspace, date and location controls, scoped access, responsive forms, and a printable view where an operational document is useful.
-- Public request and customer pages use access scoped to the current record. Operator staff can share an expiring link. Use the Activity tab for updates and attachments, and Customer tools for payments or queued messages where applicable.
+- Public request and customer pages use access scoped to the current record. Operator staff can share an expiring link for an inquiry, eligible event or invoice. Confirm a provisional contact’s identity and email before sharing a booking. A contact edit or booking reassignment may require a new link. Use the Activity tab for updates and attachments, and Customer tools for payments or queued messages where applicable.
 - CSV export for each record type, CSV preview and import, and repeatable imports using an optional `import_key`. Imports are limited to 100 rows per batch and save valid rows independently.
 - Operational reporting summarizes the most recent 1,000 records visible to the current workspace. Full CSV export per record type supports up to 10,000 records. Payments are in USD with operator-entered fees and taxes.
 - Google sign-in per installation with Supabase email fallback. A verified Resend sender enables live email. Twilio supports consent-based SMS, delivery updates, replies on existing records, and STOP and START handling with Advanced Opt-Out. The same business number can forward incoming calls to a configured phone. Use [setup](DEPLOY.md) to see each provider's steps.

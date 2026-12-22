@@ -51,7 +51,15 @@ For a personal evaluation, follow the hosted environment setup below. In your ow
 
 Import a repository owned by your personal account, or deploy a source copy without the `.git` directory using the Vercel CLI. In the source copy, keep the daily cron edit, link your personal Hobby project, and configure its environment variables before running `vercel deploy --prod`. [Git integration limits](https://vercel.com/docs/git) · [CLI deploy](https://vercel.com/docs/cli/deploy)
 
-### Deploy
+#### Public package verification and contact consent
+
+Package requests require an email verification code, delivered by the app outbox. Codes expire after 15 minutes. The five-minute worker must run reliably for online package holds. If app email is disabled, guests can choose the inquiry form and staff can arrange the booking. The standard verified hold remains 24 hours.
+
+The default budgets for a small venue allow three code sends per destination and 60 per installation in 15 minutes, 12 per trusted source when available, and up to 12 active public holds at one venue (24 across the installation, two per destination). Intake writes are also bounded. Vercel-hosted requests use the platform's forwarded client address when present. Other hosts rely on the destination and installation budgets until an operator configures trusted edge controls.
+
+General inquiries create provisional contacts. Confirm the contact's identity and email in the contact record before sharing a resulting event, invoice or agreement. Public form text consent is recorded as a request in the inquiry or event activity. Staff confirm the actual mobile destination and transactional consent in the contact record before live texts or link-bearing texts are queued. Carrier STOP continues to block delivery. Supply the venue-approved privacy notice URL via `PRIVACY_NOTICE_URL`.
+
+## Deploy
 
 For a first install, create a new Supabase project. The migration files in `supabase/migrations/` set up the app schema, private file storage, and access policies. Use a separate project for any preview with persistent data.
 

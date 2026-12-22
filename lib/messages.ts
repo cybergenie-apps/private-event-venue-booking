@@ -1,4 +1,5 @@
 import { admin, appOrigin, integrationsMode, must } from "./database";
+import { hasSmsEvidence } from "./consent";
 import { newToken, tokenHash } from "./intake";
 import type { AppRecord, MessageRow, Profile } from "./model";
 import { labelFor, stringValue } from "./model";
@@ -24,6 +25,9 @@ export async function queueMessage(
   if (!recipient) throw new AppError("This contact has no " + (input.channel === "email" ? "email." : "mobile number."));
   if (input.channel === "sms") {
     if (contact.data.sms_consent !== true) throw new AppError("Record the customer’s SMS opt-in first.",409,"CONSENT");
+    if ((input.link || integrationsMode()==="live") && !hasSmsEvidence(contact.data,phone)) {
+      throw new AppError("Confirm consent for this mobile number in the contact record before sending.",409,"CONSENT");
+    }
     const blocked = must(await db.from("app_sms_opt_out").select("phone").eq("phone",phone).eq("active",true).maybeSingle());
     if (blocked) throw new AppError("This number opted out of SMS.",409,"CONSENT");
   }
@@ -37,6 +41,7 @@ export async function queueMessage(
     }
   }
   const fields = {record_id:row.id,channel:input.channel,recipient,subject:input.subject,body:body.slice(0,4000),
+    provenance_required:input.channel==="sms" && (input.link || integrationsMode()==="live"),
     due_at:input.due ?? new Date().toISOString(),dedup_key:input.dedup ?? null,invoice_due:input.invoiceDue ?? null,expected_hold:input.expectedHold??null};
   must(await db.rpc("app_queue_guest_message",{p_record:row.id,p_version:row.version,p_fields:fields,p_hash:token ? tokenHash(token) : null}));
   return {status:"queued"};
@@ -101,7 +106,8 @@ async function deliver(job: MessageRow): Promise<Delivery | null> {
     const blocked = must(await db.from("app_sms_opt_out").select("phone").eq("phone",job.recipient).eq("active",true).maybeSingle());
     const record = await recordById(db,job.record_id);
     const contact = record.customer_id && await recordById(db,record.customer_id);
-    if (blocked || !contact || contact.data.sms_consent !== true || e164(stringValue(contact.data.phone)) !== job.recipient) {
+    if (blocked || !contact || contact.data.sms_consent !== true || e164(stringValue(contact.data.phone)) !== job.recipient ||
+      ((job.portal_hash || integrationsMode()==="live") && !hasSmsEvidence(contact.data,job.recipient))) {
       return {status:"suppressed",id:null};
     }
   }

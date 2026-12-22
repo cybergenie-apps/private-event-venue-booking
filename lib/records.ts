@@ -1,3 +1,4 @@
+import { confirmContactDetails } from "./consent";
 import { floorItems,floorWarnings } from "./floor-layout";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -155,6 +156,7 @@ export async function prepareRecord(
   }
   const zone = await timezoneFor(db,entity,input,previous);
   const data = normalizeDraft(entity,input,zone,previous);
+  if (entity.key==="customer") confirmContactDetails(data,previous?.data,profile);
   if (entity.key === "task_template") data.tasks = taskTitles(stringValue(data.tasks)).join("\n");
   if (entity.key === "coupon" && data.code) data.code = stringValue(data.code).trim().toUpperCase();
   const references = await referenceRecords(db,entity,data);
