@@ -266,7 +266,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   const totals=row.kind==="event"?bookingInvoiceTotals(row,invoices):null;
   const parent=row.kind==="invoice" && row.parent_id ? await recordById(db,row.parent_id).catch(()=>undefined) : undefined;
   const eligible=venueInvoiceCheckoutAllowed(row,parent) && (row.kind!=="invoice" || must(await db.rpc("app_invoice_checkout_ready",{p_record:row.id})));
-  const bookingReview=row.kind==="event" && invoices.some(invoice=>invoice.status==="void" && invoice.data.payment_status==="needs_review");
+  const bookingReview=row.kind==="event" && invoices.some(invoice=>invoice.data.payment_status==="needs_review");
   return {
     ...(totals?{unbilled_cents:totals.unbilled,additional_balance_cents:totals.additional}:{}),
     ...(row.data.payment_status==="needs_review" || bookingReview?{paymentNotice:row.kind==="event"?"The venue is reviewing a booking payment.":"The venue is reviewing a payment on this invoice."}:

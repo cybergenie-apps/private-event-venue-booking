@@ -278,6 +278,7 @@ begin
   if pay.provider_checkout is not null and pay.provider_checkout is distinct from p_checkout then return 'unmatched'; end if;
   if p_category = 'expired' then
     update public.app_payments set status='void' where id=pay.id;
+    if item.kind='invoice' and item.status='void' then perform public.app_reconcile_invoice(item.id); end if;
     return 'void';
   end if;
   if p_category <> 'paid' then return 'ignored'; end if;
@@ -525,6 +526,9 @@ begin
       (r.status='void' and not public.app_invoice_can_void(r.id))) loop
     perform public.app_reconcile_invoice(invoice);
   end loop;
+  update public.app_records r set data=r.data||jsonb_build_object('payment_status','needs_review'),
+    version=r.version+1,updated_at=now() where r.kind='invoice' and r.status='paid'
+    and not exists(select 1 from public.app_payments p where p.record_id=r.id and p.paid_at is not null);
 end;
 $$;
 

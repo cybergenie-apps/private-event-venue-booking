@@ -329,6 +329,8 @@ try {
     status:"paid",paid_at:new Date().toISOString(),provider_intent:"pi_legacy_"+payment,received_amount:4000,received_currency:"usd"}));
   const history=first(must(await db.rpc("app_reconcile_invoice",{p_record:oldInvoice})) as AppRecord);
   assert.equal(history.data.paid_cents,4000);assert.equal(history.data.payment_status,"needs_review");
+  assert.match((await db.rpc("app_save_record",{p_actor:ownerId,p_row:{...history,parent_id:fixture.ids.primary}})).error?.message??"",/PAYMENT/);
+  assert.match((await db.rpc("app_save_record",{p_actor:ownerId,p_row:{...history,location_id:fixture.ids.remote}})).error?.message??"",/PAYMENT/);
   assert.equal(must(await db.rpc("app_invoice_checkout_ready",{p_record:existingInvoice})),false);
   const issue={p_event:event,p_actor:ownerId,p_stage:"deposit",p_key:randomUUID(),p_due:new Date().toISOString().slice(0,10),
     p_extra:0,p_description:"",p_scheduled:false};
@@ -336,6 +338,16 @@ try {
   assert.equal(must(await db.rpc("app_apply_payment",{p_event_id:"evt_legacy_"+payment,p_payment:payment,p_category:"refund",p_amount:4000,
     p_currency:"usd",p_checkout:null,p_intent:"pi_legacy_"+payment,p_subscription:null})),"refunded");
   assert.equal(must(await db.rpc("app_invoice_checkout_ready",{p_record:existingInvoice})),true);
+  const pending=randomUUID(),checkout="cs_legacy_"+pending;
+  must(await db.from("app_payments").insert({id:pending,record_id:oldInvoice,purpose:"invoice",amount:6000,currency:"usd",provider_checkout:checkout}));
+  assert.equal(first(must(await db.rpc("app_reconcile_invoice",{p_record:oldInvoice})) as AppRecord).data.payment_status,"needs_review");
+  assert.equal(must(await db.rpc("app_invoice_checkout_ready",{p_record:existingInvoice})),false);
+  assert.equal(must(await db.rpc("app_apply_payment",{p_event_id:"evt_expired_"+pending,p_payment:pending,p_category:"expired",p_amount:0,
+    p_currency:"usd",p_checkout:checkout,p_intent:null,p_subscription:null})),"void");
+  assert.equal(first(must(await db.from("app_records").select("data").eq("id",oldInvoice).single())).data.payment_status,"unpaid");
+  assert.equal(must(await db.rpc("app_invoice_checkout_ready",{p_record:existingInvoice})),true);
+  assert.match((await db.rpc("app_save_record",{p_actor:ownerId,p_row:{id:randomUUID(),kind:"invoice",title:"Unposted paid invoice",
+    status:"paid",version:0,amount_cents:1000}})).error?.message??"",/PAYMENT/);
   console.log("✓ Historical void with retained receipts requires reconciliation before replacement collection");
 }
 

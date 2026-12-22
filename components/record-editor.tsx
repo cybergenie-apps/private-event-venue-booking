@@ -211,7 +211,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   const subscribed = detail?.payments.some((item)=>item.period && item.provider_subscription && item.status==="paid");
   const choices = record && profile.role !== "vendor" ? allowedStates(entity,record.status)
     : record && profile.role === "vendor" ? allowedStates(entity,record.status).filter((item)=>[record.status,"scheduled","in_progress","completed"].includes(item))
-    : entity.states;
+    : entity.key==="invoice"?entity.states.filter(item=>item!=="paid"):entity.states;
   const related = id ? records.filter((row)=>row.parent_id===id || row.data.asset===id || row.data.plan===id ||
     row.data.preventive===id || record?.kind==="customer"&&row.customer_id===id).slice(0,25) : [];
   const checkoutAllowed=record?venueInvoiceCheckoutAllowed(record,records.find(row=>row.id===record.parent_id)) && detail?.checkoutReady!==false:false;

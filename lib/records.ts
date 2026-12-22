@@ -134,6 +134,9 @@ export async function prepareRecord(
   if (!entity.states.includes(status) || (previous && !allowedStates(entity,previous.status).includes(status))) {
     throw new AppError("This status change is not available.",409,"STATUS");
   }
+  if (entity.key==="invoice" && status==="paid" && previous?.status!=="paid") {
+    throw new AppError("Record a payment to mark an invoice as paid.",409,"PAYMENT");
+  }
   if (profile) {
     if (previous) assertReader(profile,previous);
     if (profile.role === "vendor") {
@@ -244,8 +247,8 @@ export async function prepareRecord(
     if (data.timing === "Fixed time" && !data.starts_at) throw new AppError("Enter a fixed time.");
     data.event_start_snapshot = parent.starts_at;
   }
-  if (entity.key==="invoice" && previous && ["open","overdue","paid"].includes(previous.status) &&
-    ["line_items","amount","customer","event"].some(key=>JSON.stringify(previous.data[key])!==JSON.stringify(data[key]))) {
+  if (entity.key==="invoice" && previous && ["open","overdue","paid","void"].includes(previous.status) &&
+    ["line_items","amount","customer","event","location","due_on"].some(key=>JSON.stringify(previous.data[key])!==JSON.stringify(data[key]))) {
     throw new AppError("The issued invoice is locked. Issue a separate adjustment or void the invoice.",409,"PAYMENT");
   }
   if (entity.key==="invoice" && stringValue(data.reminder_offsets).split(/[\s,]+/).filter(Boolean)

@@ -96,7 +96,7 @@ See the [comparison with other tools](COMPARISON.md) for examples of where the w
 
 Use **Find a space** to check a venue, time window and guest count. Select an available room to start a held event. The save still checks the booking against the current room allocations.
 
-An accepted event with a deposit creates its deposit invoice. Open **Customer tools** on an event to issue a final balance or an approved extra. Guests can open published invoices from the event link. Record offline receipts or collect the remaining balance through Stripe. On an invoice, enable reminders and enter the days past due when reminders are sent. Scheduled invoices open on their due date.
+An accepted event with a deposit creates its deposit invoice. Open **Customer tools** on an event to issue a final balance or an approved extra. Guests can open published invoices from the event link. Record offline receipts or collect the remaining balance through Stripe. The posted receipts determine when an invoice is paid. Resolve any outstanding checkout and retained payment before voiding an invoice. On an invoice, enable reminders and enter the days past due when reminders are sent. Scheduled invoices open on their due date.
 
 Create **Run sheet** items for setup, arrivals and service. Set each item relative to the event start or at a fixed time, and assign a department and owner. **Production board** shows scheduled items for the next two weeks.
 
