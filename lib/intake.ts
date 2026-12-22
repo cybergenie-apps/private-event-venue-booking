@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Intake, AppRecord, FieldValue, Profile, PublicOffer, PortalView, RecordData } from "./model";
 import { labelFor, numberValue, stringValue } from "./model";
-import { admin, first, must, type AdminClient } from "./database";
+import { admin, appOrigin, first, must, type AdminClient } from "./database";
 import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
 import { allowedPayments } from "./payment-rules";
@@ -75,12 +75,30 @@ function inputValue(value: unknown): FieldValue {
   return null;
 }
 
-export async function submitIntake(input: IntakeInput) {
+function canonicalJson(value:unknown):string {
+  if (Array.isArray(value)) return "["+value.map(canonicalJson).join(",")+"]";
+  if (value && typeof value==="object") return "{"+Object.entries(value).filter(([,entry])=>entry!==undefined)
+    .sort(([left],[right])=>left.localeCompare(right)).map(([key,entry])=>JSON.stringify(key)+":"+canonicalJson(entry)).join(",")+"}";
+  return JSON.stringify(value);
+}
+
+type IntakeAck={id:string;status:string};
+export async function submitIntake(input: IntakeInput,source:string|null=null) {
   const db = admin();
   const mode = modeFor(input.mode);
   const entity = entityFor(mode.kind);
+  if ((!mode.catalog && input.offer) || (mode.catalog && !input.offer)) {
+    throw new AppError("Choose an available option for this form.",409,"OFFER");
+  }
+  const fingerprint=createHmac("sha256",linkSecret()).update(input.email).digest("hex");
+  const payloadHash=createHmac("sha256",linkSecret()).update(canonicalJson(input)).digest("hex");
+  const token=createHmac("sha256",linkSecret()).update(input.requestId+":"+fingerprint+":"+payloadHash).digest("base64url");
+  const key={p_key:input.requestId,p_bucket:fingerprint,p_payload_hash:payloadHash,p_token_hash:tokenHash(token)};
+  const prior=must(await db.rpc("app_retry_intake",key)) as IntakeAck|null;
+  if (prior) return {portal:"/portal/"+token,...prior};
   const data = Object.fromEntries(Object.entries(input.data).filter(([key]) => mode.fields.includes(key)));
-  const offer = input.offer ? await recordById(db,input.offer) : null;
+  const offer=mode.catalog && input.offer ? must(await db.from("app_records").select("*").eq("id",input.offer)
+    .eq("kind",mode.catalog).eq("data->>public","true").in("status",["open","active"]).maybeSingle()) as AppRecord|null : null;
   if (mode.catalog && (!offer || !publicRow(offer,mode))) {
     throw new AppError("Choose an available option from this list.",409,"OFFER");
   }
@@ -150,20 +168,18 @@ export async function submitIntake(input: IntakeInput) {
   if (mode.kind === "pass" && offer?.amount_cents === 0) status = "active";
   const rawTitle = input.title || (offer ? (mode.title ?? entity.label) + " · " + offer.title : entity.label + " from " + input.name);
   const title = rawTitle.slice(0,180);
-  const fingerprint = createHmac("sha256",linkSecret()).update(input.email).digest("hex");
-  const token = createHmac("sha256",linkSecret()).update(input.requestId + ":" + fingerprint).digest("base64url");
   const phone = input.phone ? e164(input.phone) : "";
   if (input.phone && !phone) throw new AppError("Enter a valid phone number with country code.");
   if (input.smsConsent && !phone) throw new AppError("Enter a mobile number to receive text updates.");
   const run = async (nextStatus: string) => {
     const prepared = await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status:nextStatus,data});
-    return first(must(await db.rpc("app_create_intake",{
-      p_key:input.requestId,p_bucket:fingerprint,p_contact:{name:input.name,email:input.email,phone,sms_consent:input.smsConsent},
+    return must(await db.rpc("app_create_intake",{
+      ...key,p_source:source,p_contact:{name:input.name,email:input.email,phone,sms_consent:input.smsConsent},
       p_row:prepared.row,p_resources:prepared.resources,p_quantity:prepared.quantity,p_credit:prepared.credit,
-      p_token_hash:tokenHash(token),p_token_expires:new Date(Date.now()+30*86400000).toISOString(),
-    })) as AppRecord | AppRecord[]);
+      p_token_expires:new Date(Date.now()+30*86400000).toISOString(),p_portal_url:appOrigin()+"/portal/"+token,
+    })) as IntakeAck;
   };
-  let row: AppRecord;
+  let row: IntakeAck;
   try {
     row = await run(status);
   } catch (error) {

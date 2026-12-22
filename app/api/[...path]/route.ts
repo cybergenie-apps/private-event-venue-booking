@@ -12,7 +12,7 @@ import { offlinePayment, reverseOfflinePayment } from "@/lib/offline-payments";
 import { admin, appOrigin, integrationsMode, must } from "@/lib/database";
 import { actor, appResponse, authClient, jsonBody, route, sameOrigin } from "@/lib/http";
 import { portalAction, portalRecord, portalView, publicCatalog, submitIntake } from "@/lib/intake";
-import { handleTwilioSms, handleTwilioStatus, processMessages, queueMaintenanceAlert, queueMessage, queueUpdate } from "@/lib/messages";
+import { handleTwilioSms, handleTwilioStatus, processMessages, queueMessage } from "@/lib/messages";
 import { handleTwilioVoice } from "@/lib/twilio";
 import { paymentPurposes, type Profile } from "@/lib/model";
 import { exportRecords, fileDownload, importRecords, inviteTeam, processScheduledRecords, publishUpdates,
@@ -142,9 +142,6 @@ async function handlePost(request:Request, path:string[]) {
   if (action === "intake") {
     const data = parse(intakeSchema,input);
     const saved = await submitIntake(data);
-    const row = await recordById(admin(),saved.id);
-    const notices = await Promise.allSettled([queueUpdate(row,"public-intake"),queueMaintenanceAlert(row)]);
-    if (notices.some((result)=>result.status==="rejected")) console.warn("Could not queue a public intake notification");
     return appResponse(saved,201);
   }
   if (action === "portal") {

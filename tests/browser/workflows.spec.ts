@@ -633,3 +633,24 @@ testWithGuest("weekly room bookings skip conflicts and the same request can be r
     data:{...details,starts_at:available.startsAt,ends_at:available.endsAt}}});
   expect(wouldDoubleBook.status()).toBe(409);
 });
+
+test("public intake retries preserve the original acknowledgement and notification",async ({page})=>{
+  const { admin,must }=await import("../../lib/database");
+  const db=admin();
+  const data={requestId:randomUUID(),mode:"inquiry",name:"Retry fixture",email:uniqueEmail("retry"),data:{guests:10}};
+  const invalid=await page.request.post("/api/intake",{data:{...data,offer:fixture.ids.primary}});
+  expect(invalid.status()).toBe(409);
+  const [first,second]=await Promise.all([page.request.post("/api/intake",{data}),page.request.post("/api/intake",{data})]);
+  expect(first.ok(),await first.text()).toBeTruthy();
+  expect(second.ok(),await second.text()).toBeTruthy();
+  const result=await first.json();
+  expect(await second.json()).toEqual(result);
+  must(await db.from("app_records").update({status:"qualified"}).eq("id",result.id));
+  const retry=await page.request.post("/api/intake",{data});
+  expect(await retry.json()).toEqual(result);
+  expect((await page.request.post("/api/intake",{data:{...data,data:{guests:11}}})).status()).toBe(409);
+  expect(must(await db.from("app_messages").select("id").eq("record_id",result.id))).toHaveLength(1);
+  expect(must(await db.from("app_portal_links").select("record_id").eq("record_id",result.id))).toHaveLength(1);
+  must(await db.from("app_intake").update({retry_until:new Date(Date.now()-1000).toISOString()}).eq("id",data.requestId));
+  expect((await page.request.post("/api/intake",{data})).status()).toBe(409);
+});
