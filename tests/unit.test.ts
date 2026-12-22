@@ -1,4 +1,5 @@
 import { prepareTwilioSms, submitTwilioSms, twilioInboundMessageTime } from "../lib/twilio";
+import { publicIndexOrigin } from "../lib/site-visibility";
 import { taskTitles } from "../lib/validation";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -192,4 +193,14 @@ test("venue date is evaluated at the venue’s local midnight",()=>{
   const now=Date.parse("2026-07-01T02:00:00Z");
   assert.equal(venueDate("America/Los_Angeles",now),"2026-06-30");
   assert.equal(venueDate("Pacific/Kiritimati",Date.parse("2026-06-30T12:00:00Z")),"2026-07-01");
+});
+
+test("public indexing requires explicit verified-origin configuration and excludes previews",()=>{
+  const base={APP_PUBLIC_INDEXING:"true",APP_URL:"https://booking.example.com",INTEGRATIONS_MODE:"live",NODE_ENV:"production"};
+  assert.equal(publicIndexOrigin(base),"https://booking.example.com");
+  for(const changes of [{APP_PUBLIC_INDEXING:"false"},{INTEGRATIONS_MODE:"demo"},{VERCEL_ENV:"preview"},
+    {NODE_ENV:"development"},{APP_URL:"http://booking.example.com"},{APP_URL:"https://booking.example.com/path"},
+    {APP_URL:"https://127.0.0.1"},{APP_URL:"https://user@booking.example.com"}]) {
+    assert.equal(publicIndexOrigin({...base,...changes}),null);
+  }
 });

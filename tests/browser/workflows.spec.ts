@@ -764,3 +764,35 @@ testWithGuest("catalog failure recovers while package dates and capacity remain 
   await guest.getByRole("button",{name:"Request an event",exact:true}).click();
   await expect(guest.getByRole("button",{name:"Send inquiry"})).toBeEnabled();
 });
+
+test("default installation excludes private and utility routes from search and protects framed pages",async ({page})=>{
+  const paths=["/","/request","/sign-in","/workspace","/workspace/print","/portal/"+"x".repeat(43),"/signing/"+"x".repeat(43),
+    "/api/public","/api/portal?token="+"x".repeat(43),"/api/calendar/feed?key=invalid","/embed?location="+fixture.ids.site,
+    "/auth/callback"];
+  for(const path of paths) {
+    const response=await page.request.get(path,{maxRedirects:0});
+    expect(response.headers()["x-robots-tag"],path).toContain("noindex");
+    if (!path.startsWith("/embed")) expect(response.headers()["content-security-policy"],path).toContain("frame-ancestors 'none'");
+    if (!path.startsWith("/api/")&&!path.startsWith("/embed")&&!path.startsWith("/auth/")) {
+      expect(await response.text(),path).toMatch(/name="robots" content="noindex, nofollow"/);
+      expect(response.headers()["content-security-policy"],path).toMatch(/script-src[^;]*nonce-/);
+    }
+  }
+  const robots=await page.request.get("/robots.txt");
+  expect(await robots.text()).toContain("Disallow: /");
+  const sitemap=await page.request.get("/sitemap.xml");
+  expect(await sitemap.text()).not.toContain("<loc>");
+  const first=await page.request.get("/request");
+  const next=await page.request.get("/request");
+  expect(first.headers()["content-security-policy"]).not.toBe(next.headers()["content-security-policy"]);
+  const csp:string[]=[];
+  page.on("console",message=>{
+    if (message.type()==="error" && /Content Security Policy|Refused to execute inline script/i.test(message.text())) csp.push(message.text());
+  });
+  await page.goto("/request");
+  await page.getByLabel("Name",{exact:true}).fill("Synthetic hydration");
+  await expect(page.getByLabel("Name",{exact:true})).toHaveValue("Synthetic hydration");
+  await page.getByRole("button",{name:"Reserve a package",exact:true}).click();
+  await expect(page.getByRole("radio",{name:/Supper Club Package/})).toBeVisible();
+  expect(csp).toEqual([]);
+});

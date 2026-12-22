@@ -8,6 +8,11 @@ function html(input:string) {
   return input.replace(/[&<>"']/g,character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[character]!));
 }
 
+function unavailable(message:string,status:number) {
+  return new Response(message,{status,headers:{"Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow",
+    "Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'","Content-Type":"text/plain; charset=utf-8"}});
+}
+
 function framingOrigins(value:unknown) {
   if (typeof value!=="string") return [];
   return [...new Set(value.split(/\s+/).filter(Boolean).flatMap(input=>{
@@ -22,11 +27,11 @@ function framingOrigins(value:unknown) {
 export async function GET(request:Request) {
   const url=new URL(request.url);
   const id=uuid.safeParse(url.searchParams.get("location"));
-  if (!id.success) return new Response("Choose a location for this booking widget.",{status:400});
+  if (!id.success) return unavailable("Choose a location for this booking widget.",400);
   const db=admin();
   const location=must(await db.from("app_records").select("title,data").eq("kind","location").eq("status","active")
     .eq("id",id.data).maybeSingle());
-  if (!location) return new Response("This booking widget is unavailable.",{status:404});
+  if (!location) return unavailable("This booking widget is unavailable.",404);
   const starts=url.searchParams.get("starts")??"";
   const ends=url.searchParams.get("ends")??"";
   const guests=url.searchParams.get("guests")??"20";
@@ -77,5 +82,5 @@ export async function GET(request:Request) {
     '" target="_top">Open full booking page</a></main></html>',
     {headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store",
       "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors "+(origins.join(" ")||"'none'"),
-      "X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin"}});
+      "X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow","Referrer-Policy":"no-referrer"}});
 }

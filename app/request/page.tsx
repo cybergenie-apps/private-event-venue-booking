@@ -4,7 +4,13 @@ import { uuid } from "@/lib/validation";
 import { defaultZone } from "@/lib/records";
 import { privacyNoticeUrl } from "@/lib/consent";
 import { admin } from "@/lib/database";
+import { publicPageMetadata } from "@/lib/site-visibility";
 import { publicRoom,type PublicRoom } from "@/lib/public-room";
+
+export async function generateMetadata({searchParams}:{searchParams:Promise<Record<string,unknown>>}) {
+  return publicPageMetadata("Request an event | Venue Booking",
+    "Send an event inquiry or verify your email to request a published venue package.","/request",Object.keys(await searchParams).length>0);
+}
 
 export default async function RequestPage({searchParams}:{searchParams:Promise<{mode?:string;offer?:string;pass?:string;space?:string;location?:string;starts?:string;ends?:string;guests?:string}>}) {
   const params=await searchParams;

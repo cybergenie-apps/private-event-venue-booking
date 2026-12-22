@@ -8,9 +8,11 @@ import { AppError } from "./validation";
 export async function authClient() {
   const {url,key} = publicConfig();
   const jar = await cookies();
-  return createServerClient(url,key,{cookies:{
+  const secure=new URL(appOrigin()).protocol==="https:";
+  const cookieOptions={httpOnly:true,sameSite:"lax" as const,secure,path:"/"};
+  return createServerClient(url,key,{cookieOptions,cookies:{
     getAll:() => jar.getAll(),
-    setAll:(entries) => entries.forEach(({name,value,options}) => jar.set(name,value,options)),
+    setAll:(entries) => entries.forEach(({name,value,options}) => jar.set(name,value,{...options,...cookieOptions})),
   }});
 }
 
@@ -48,7 +50,7 @@ export async function optionalActor() {
 }
 
 export function appResponse<T>(data: T, status = 200) {
-  return Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
+  return Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow, noarchive"}});
 }
 
 export async function jsonBody(request: Request) {

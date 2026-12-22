@@ -2,7 +2,7 @@
 
 Venue Booking is for independent event venues, restaurants with private dining, and small hospitality teams. Manage inquiries, room availability and holds, proposals and signed agreements, deposits and balances, and the banquet orders, floor plans, equipment and staff tasks that bring an event together. It can cover the core private-events workflow teams buy Tripleseat or Perfect Venue for.
 
-[Features and screenshots](docs/FEATURES.md) · [Compare alternatives](docs/COMPARISON.md) · [Setup](docs/DEPLOY.md) · [Contribute](CONTRIBUTING.md) · [Elastic License 2.0](LICENSE)
+[Venue Booking product page](https://getcybergenie.com/systems/venue-booking/) · [Features and screenshots](docs/FEATURES.md) · [Compare alternatives](docs/COMPARISON.md) · [Setup](docs/DEPLOY.md) · [Contribute](CONTRIBUTING.md) · [Elastic License 2.0](LICENSE)
 
 ## Set up with a coding agent
 
@@ -12,7 +12,7 @@ Point Codex, Claude Cowork, or another coding agent to [this GitHub repository](
 
 > Use the GitHub repo at https://github.com/cybergenie-apps/private-event-venue-booking. Read `AGENTS.md` and follow **Run it locally** in `docs/DEPLOY.md`. Check that Node 24 and Docker are ready, start the seeded local demo, and run the local checks. Use fictional data and simulated integrations. Show me the local URL, how to sign in, and one workflow I can try.
 
-The [local demo](docs/DEPLOY.md#run-it-locally) runs on your computer and needs no cloud accounts.
+The [local demo](docs/DEPLOY.md#run-it-locally) runs on your computer and needs no cloud accounts. General inquiries remain available without email verification. Online package requests use an email code before a 24-hour room hold. Guest-facing search indexing is disabled by default; see the setup guide for the public-site option.
 
 <a name="run-it-locally-or-deploy-it"></a>
 

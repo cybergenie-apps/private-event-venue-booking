@@ -3,11 +3,15 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/manrope";
 import type { CSSProperties } from "react";
 import { definition } from "@/lib/definition";
+import { privateRobots } from "@/lib/site-visibility";
 import "./globals.css";
+
+export const dynamic="force-dynamic";
 
 export const metadata:Metadata = {
   title:definition.title + " | Cyber Genie",
   description:definition.summary,
+  robots:privateRobots,
   icons:{icon:"/cyber-genie.png"},
 };
 
