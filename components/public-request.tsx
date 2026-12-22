@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { definition } from "@/lib/definition";
 import type { AppDefinition, Intake, PublicOffer } from "@/lib/model";
-import { stringValue } from "@/lib/model";
-import { defaultValue, displayDate, Failure, FieldInput, Glyph, messageOf, Money, requestJson, sendFile } from "./ui";
+import { numberValue,stringValue } from "@/lib/model";
+import type { PublicRoom } from "@/lib/public-room";
+import { localInput } from "@/lib/validation";
+import { ApiError,defaultValue, displayDate, Failure, FieldInput, Glyph, messageOf, Money, requestJson, sendFile } from "./ui";
 
 const app:AppDefinition = definition;
 type CatalogResponse = {
@@ -15,10 +17,13 @@ type CatalogResponse = {
   verificationAvailable:boolean;
 };
 
-export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initialData,privacyUrl}:{initialMode?:string;initialOffer?:string;pass?:string;defaultZone:string;initialData?:Record<string,unknown>;privacyUrl?:string|null}) {
+export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initialData,privacyUrl,room,handoffUnavailable,now}:{initialMode?:string;initialOffer?:string;pass?:string;defaultZone:string;initialData?:Record<string,unknown>;privacyUrl?:string|null;room?:PublicRoom|null;handoffUnavailable?:boolean;now:string}) {
   const router = useRouter();
   const [mode,setMode] = useState<Intake>(app.intake.find((item) => item.key === initialMode) ?? app.intake[0]);
   const [catalog,setCatalog] = useState<CatalogResponse|null>(null);
+  const [catalogError,setCatalogError]=useState("");
+  const [catalogAttempt,setCatalogAttempt]=useState(0);
+  const [verificationUnavailable,setVerificationUnavailable]=useState(false);
   const [offer,setOffer] = useState(initialOffer ?? "");
   const [name,setName] = useState("");
   const [email,setEmail] = useState("");
@@ -47,15 +52,22 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
   useEffect(() => {
     let current = true;
     requestJson<CatalogResponse>("public").then((value) => {if (current) setCatalog(value);})
-      .catch((error) => {if (current) setError(messageOf(error));});
+      .catch((error) => {if (current) setCatalogError(messageOf(error));});
     return () => {current = false;};
-  },[]);
+  },[catalogAttempt]);
 
   const entity = app.entities.find((item) => item.key === mode.kind)!;
   const offers = catalog?.catalog[mode.key] ?? [];
   const selected = offers.find((item) => item.id === offer);
-  const timezone = stringValue(selected?.detail.timezone) || defaultZone;
-  const fields = entity.fields.filter((field) => mode.fields.includes(field.key)&&!["location","requested_spaces"].includes(field.key));
+  const selectedRoom=mode.kind==="inquiry" && room && Array.isArray(data.requested_spaces) && data.requested_spaces.includes(room.id)?room:null;
+  const timezone=stringValue(selected?.detail.timezone)||selectedRoom?.timezone||defaultZone;
+  const limit=mode.key==="package" && selected?numberValue(selected.detail.guest_capacity):selectedRoom?.capacity;
+  const fields=entity.fields.filter(field=>mode.fields.includes(field.key)&&!["location","requested_spaces"].includes(field.key))
+    .map(field=>({
+      ...field,
+      ...(mode.key==="package" && field.type==="datetime"?{required:true}:{}),
+      ...(field.key==="guests" && limit!=null?{max:limit}:{}),
+    }));
   const optionChoices = (kind:string) => (catalog?.options ?? []).filter((item) => item.kind === kind && item.activity === selected?.detail.activity)
     .map((item) => ({id:item.id,title:item.title+" · "+Money(item.amount)}));
 
@@ -86,7 +98,10 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
         }
       }
       router.push(result.portal);
-    } catch (error) { setError(messageOf(error)); }
+    } catch (error) {
+      if (error instanceof ApiError && error.code==="VERIFY_UNAVAILABLE") setVerificationUnavailable(true);
+      setError(messageOf(error));
+    }
     finally { setBusy(false); }
   }
 
@@ -102,7 +117,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
           }}>{item.label}</button>)}
       </div> : null}
       {pass && mode.pass ? <p className="notice">A membership or class pass is linked. Use the email on that pass.</p> : null}
-      {mode.kind==="inquiry"&&data.location?<p className="notice">Room and date carried over from availability search.</p>:null}
+      {mode.kind==="inquiry" && handoffUnavailable?<p className="notice">The requested room is unavailable. You can still send an inquiry.</p>:null}
       {error ? <Failure>{error}</Failure> : null}
       {notice?<p className="notice" role="status">{notice}</p>:null}
       {savedLink ? <Link className="button primary" href={savedLink}>Open saved request</Link> : null}
@@ -110,8 +125,10 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
     <form className="panel request-form" onSubmit={submit}>
       {mode.catalog ? <fieldset className="catalog-group">
         <legend>{mode.catalogLabel}</legend>
-        {!catalog ? <p className="muted">Loading availability…</p> : null}
-        {catalog?.verificationAvailable===false && mode.key==="package" ? <div className="notice">
+        {!catalog && !catalogError ? <p className="muted" role="status">Loading availability…</p> : null}
+        {catalogError?<div><Failure>{catalogError}</Failure><button type="button" className="button subtle"
+          onClick={()=>{setCatalogError("");setVerificationUnavailable(false);setCatalogAttempt(value=>value+1);}}>Retry availability</button></div>:null}
+        {(verificationUnavailable || catalog?.verificationAvailable===false) && mode.key==="package" ? <div className="notice">
           <p>Email verification is unavailable. The venue can help with an inquiry.</p>
           <button type="button" className="button subtle" onClick={()=>selectMode(app.intake[0])}>Send an inquiry instead</button>
         </div>:null}
@@ -136,8 +153,15 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
         {privacyUrl?<p className="muted wide"><Link href={privacyUrl} target="_blank" rel="noopener noreferrer">Venue privacy notice</Link></p>:null}
       </div>
       {fields.length ? <div className="subhead"><h2>Request details</h2></div> : null}
+      {selectedRoom?<div className="notice">
+        <strong>{selectedRoom.room} · {selectedRoom.venue}</strong><p>Up to {selectedRoom.capacity} guests · {timezone}</p>
+        <button className="text-button" type="button" onClick={()=>{setData(previous=>({...previous,location:undefined,requested_spaces:[]}));resetSubmission();}}>Request a different room</button>
+      </div>:null}
+      {selected?.detail.venue_name?<p className="notice">{String(selected.detail.room_name)} · {String(selected.detail.venue_name)} · {limit} guests maximum</p>:null}
       <div className="form-grid">
         {fields.map((field) => <FieldInput key={field.key} field={field} timezone={timezone}
+          minDateTime={field.type==="datetime"?field.key==="ends_at" && typeof data.starts_at==="string" && data.starts_at?
+            data.starts_at:localInput(now,timezone):undefined}
           choices={field.key === "tier"||field.key === "addons" ? optionChoices(field.target ?? "") : undefined}
           value={data[field.key] ?? defaultValue(field)} change={(value) => {setData((previous) => ({...previous,[field.key]:value}));resetSubmission();}}/>)}
         {mode.waitlist ? <label className="toggle-line wide"><input type="checkbox" checked={waitlist}
@@ -154,7 +178,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
       </div>:null}
       <div className="actions">
         <button className="button primary" type="submit" disabled={busy || !!savedLink || !!mode.catalog && !selected ||
-          mode.key==="package" && catalog?.verificationAvailable===false}>
+          mode.key==="package" && (verificationUnavailable || catalog?.verificationAvailable===false)}>
           {busy ? "Saving…" : verification ? "Verify and hold package" : mode.key==="package"?"Email verification code":mode.button}<Glyph name="right" size={17}/>
         </button>
       </div>

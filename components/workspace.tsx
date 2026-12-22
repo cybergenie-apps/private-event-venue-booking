@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { definition } from "@/lib/definition";
 import type { AppDefinition, AppRecord, Conversion, Entity, Profile, RecordDraft } from "@/lib/model";
 import { closedStates, isOperator, labelFor, stringValue } from "@/lib/model";
+import { workspaceDestination,workspaceSignIn } from "@/lib/auth-return";
 import { fieldToDraft } from "@/lib/validation";
 import { ApiError, displayDate, Failure, Glyph, messageOf, Money, requestJson, Status } from "./ui";
 import { RecordEditor } from "./record-editor";
@@ -37,21 +38,27 @@ export function Workspace() {
   const [showOlder,setShowOlder] = useState(false);
   const [limit,setLimit] = useState(35);
   const [update,setUpdate] = useState("");
+  const [signingOut,setSigningOut]=useState(false);
 
   useEffect(() => {
     let active = true;
+    const destination=workspaceDestination(window.location.pathname+window.location.search);
+    const signInHref=workspaceSignIn(destination);
+    const restore=(event:PageTransitionEvent)=>{if(event.persisted)window.location.reload();};
+    window.addEventListener("pageshow",restore);
     requestJson<WorkspaceData>("workspace").then((value) => {
       if (!active) return;
       setData(value);
       const target = new URLSearchParams(window.location.search).get("record");
       const record = value.records.find(({id}) => id === target);
       if (record) {setScreen(record.kind);setEditing({key:record.id,kind:record.kind,record});}
+      else if (target) setError("This record is unavailable or you do not have access.");
     }).catch((error) => {
       if (!active) return;
-      if (error instanceof ApiError && error.status === 401) router.replace("/sign-in");
+      if (error instanceof ApiError && error.status === 401) router.replace(signInHref);
       else setError(messageOf(error));
     });
-    return () => { active = false; };
+    return () => { active = false;window.removeEventListener("pageshow",restore); };
   },[router]);
 
   async function refresh() {
@@ -85,8 +92,15 @@ export function Workspace() {
     await refresh().catch((error) => setError(messageOf(error)));
   }
   async function logout() {
-    await requestJson("auth",{command:"logout"}).catch(() => undefined);
-    router.replace("/sign-in");
+    setSigningOut(true);setError("");
+    try {
+      await requestJson("auth",{command:"logout"});
+      setData(null);setEditing(null);
+      window.location.replace("/sign-in");
+    } catch (error) {
+      setError(messageOf(error)+" Use Sign out to retry.");
+      setSigningOut(false);
+    }
   }
 
   if (!data) return <div className="workspace-loading">
@@ -157,7 +171,7 @@ export function Workspace() {
       </nav>
       <div className="sidebar-footer"><span className="person-mark">{profile.name.slice(0,1)}</span>
         <span><strong>{profile.name}</strong><small>{labelFor(profile.role)}</small></span>
-        <button type="button" className="sign-out" onClick={logout}>Sign out</button>
+        <button type="button" className="sign-out" disabled={signingOut} onClick={logout}>{signingOut?"Signing out…":"Sign out"}</button>
       </div>
     </aside>
     <div className="workspace-main">

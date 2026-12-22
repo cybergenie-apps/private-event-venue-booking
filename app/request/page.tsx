@@ -1,14 +1,29 @@
 import { PublicHeader } from "@/components/branding";
 import { PublicRequest } from "@/components/public-request";
 import { uuid } from "@/lib/validation";
-import { privacyNoticeUrl } from "@/lib/consent";
 import { defaultZone } from "@/lib/records";
+import { privacyNoticeUrl } from "@/lib/consent";
+import { admin } from "@/lib/database";
+import { publicRoom,type PublicRoom } from "@/lib/public-room";
 
 export default async function RequestPage({searchParams}:{searchParams:Promise<{mode?:string;offer?:string;pass?:string;space?:string;location?:string;starts?:string;ends?:string;guests?:string}>}) {
-  const params = await searchParams;
+  const params=await searchParams;
   const location=uuid.safeParse(params.location);
   const space=uuid.safeParse(params.space);
-  const initialData=params.mode==="inquiry"&&space.success&&location.success?
-    {location:location.data,requested_spaces:[space.data],starts_at:params.starts??"",ends_at:params.ends??"",guests:params.guests??"20"}:{};
-  return <><PublicHeader/><PublicRequest initialMode={params.mode} initialOffer={params.offer} pass={params.pass} defaultZone={defaultZone} initialData={initialData} privacyUrl={privacyNoticeUrl()}/></>;
+  let room:PublicRoom|null=null;
+  if (params.mode==="inquiry" && space.success && location.success) {
+    try { room=await publicRoom(admin(),space.data,true,location.data); }
+    catch { /* General inquiries remain available if room lookup fails. */ }
+  }
+  const handoff=params.mode==="inquiry" && typeof params.space==="string";
+  const initialData=handoff?{
+    starts_at:typeof params.starts==="string"?params.starts.slice(0,40):"",
+    ends_at:typeof params.ends==="string"?params.ends.slice(0,40):"",
+    guests:typeof params.guests==="string"?params.guests.slice(0,5):"20",
+    ...(room?{location:room.locationId,requested_spaces:[room.id]}:{}),
+  }:{};
+  const initialOffer=uuid.safeParse(params.offer);
+  return <><PublicHeader/><PublicRequest initialMode={params.mode} initialOffer={initialOffer.success?initialOffer.data:undefined}
+    pass={params.pass} defaultZone={defaultZone} initialData={initialData} privacyUrl={privacyNoticeUrl()}
+    room={room} handoffUnavailable={handoff&&!room} now={new Date().toISOString()}/></>;
 }

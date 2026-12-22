@@ -1,3 +1,4 @@
+import { workspaceDestination } from "./auth-return";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import type { Profile } from "./model";
@@ -11,6 +12,20 @@ export async function authClient() {
     getAll:() => jar.getAll(),
     setAll:(entries) => entries.forEach(({name,value,options}) => jar.set(name,value,options)),
   }});
+}
+
+const authReturnCookie="venue_auth_return";
+export async function rememberAuthReturn(destination:string) {
+  const jar=await cookies();
+  jar.set(authReturnCookie,workspaceDestination(destination),{path:"/auth/callback",httpOnly:true,
+    secure:new URL(appOrigin()).protocol==="https:",sameSite:"lax",maxAge:3600});
+}
+
+export async function takeAuthReturn() {
+  const jar=await cookies();
+  const destination=workspaceDestination(jar.get(authReturnCookie)?.value);
+  jar.set(authReturnCookie,"",{path:"/auth/callback",httpOnly:true,secure:new URL(appOrigin()).protocol==="https:",sameSite:"lax",maxAge:0});
+  return destination;
 }
 
 export async function actor() {

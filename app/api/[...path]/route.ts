@@ -11,7 +11,7 @@ import { findVenueSpaces } from "@/lib/venue-availability";
 import { issueVenueInvoice,venueInvoiceLink } from "@/lib/venue-invoices";
 import { offlinePayment, reverseOfflinePayment } from "@/lib/offline-payments";
 import { admin, appOrigin, integrationsMode, must } from "@/lib/database";
-import { actor, appResponse, authClient, jsonBody, route, sameOrigin } from "@/lib/http";
+import { actor, appResponse, authClient, jsonBody, rememberAuthReturn, route, sameOrigin } from "@/lib/http";
 import { portalAction, portalRecord, portalView, publicCatalog, submitIntake } from "@/lib/intake";
 import { handleTwilioSms, handleTwilioStatus, processMessages, queueMessage } from "@/lib/messages";
 import { handleTwilioVoice } from "@/lib/twilio";
@@ -20,6 +20,7 @@ import { exportRecords, fileDownload, importRecords, inviteTeam, processSchedule
   recordDetails, shareRecord, teamDirectory, uploadFile } from "@/lib/operations";
 import { beginCheckout, completeDemoPayment, handleStripeWebhook, manageSubscription, refundPayment } from "@/lib/payments";
 import { assertOperator, defaultZone, listWorkspace, recordById, saveRecord, visibleRecord } from "@/lib/records";
+import { workspaceDestination } from "@/lib/auth-return";
 import { AppError, draftSchema, intakeSchema, parse, uuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -87,11 +88,14 @@ function secureEqual(a:string,b:string) {
 async function doAuth(input:unknown) {
   const next = parse(z.object({
     command:z.enum(["password","email","google","logout"]),
-    email:z.email().optional(),password:z.string().max(200).optional(),
+    email:z.email().optional(),password:z.string().max(200).optional(),returnTo:z.string().max(128).optional(),
   }),input);
+  const destination=workspaceDestination(next.returnTo);
+  if (next.returnTo && destination!==next.returnTo) throw new AppError("Choose a valid workspace link.");
   const supabase = await authClient();
   if (next.command === "logout") {
-    await supabase.auth.signOut({scope:"local"});
+    const result=await supabase.auth.signOut({scope:"local"});
+    if (result.error) throw new AppError("Sign-out could not be confirmed. Try again.",503,"AUTH");
     return appResponse({status:"signed_out"});
   }
   if (next.command === "password") {
@@ -102,6 +106,7 @@ async function doAuth(input:unknown) {
   }
   if (next.command === "email") {
     if (!next.email) throw new AppError("Enter your email.");
+    await rememberAuthReturn(destination);
     await supabase.auth.signInWithOtp({email:next.email,options:{
       shouldCreateUser:false,emailRedirectTo:appOrigin()+"/auth/callback",
     }});
@@ -112,6 +117,7 @@ async function doAuth(input:unknown) {
     redirectTo:appOrigin()+"/auth/callback",skipBrowserRedirect:true,
   }});
   if (result.error || !result.data.url) throw new AppError("Google sign-in could not start.",502);
+  await rememberAuthReturn(destination);
   return appResponse({url:result.data.url});
 }
 

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { definition } from "@/lib/definition";
 import { Failure, Glyph, messageOf, requestJson } from "./ui";
 
-export function SignIn({google,expired}:{google:boolean;expired:boolean}) {
+export function SignIn({google,expired,returnTo}:{google:boolean;expired:boolean;returnTo:string}) {
   const router = useRouter();
   const [email,setEmail] = useState("");
   const [password,setPassword] = useState("");
@@ -17,16 +17,16 @@ export function SignIn({google,expired}:{google:boolean;expired:boolean}) {
     event.preventDefault();
     setError(""); setNote(""); setBusy(true);
     try {
-      await requestJson("auth",{command:useLink ? "email" : "password",email,password:useLink ? undefined : password});
+      await requestJson("auth",{command:useLink ? "email" : "password",email,password:useLink ? undefined : password,returnTo});
       if (useLink) setNote("If your account is active, check your inbox for a sign-in link.");
-      else router.push("/workspace");
+      else router.replace(returnTo);
     } catch (error) { setError(messageOf(error)); }
     finally { setBusy(false); }
   }
   async function useGoogle() {
     setBusy(true); setError("");
     try {
-      const {url} = await requestJson<{url:string}>("auth",{command:"google"});
+      const {url} = await requestJson<{url:string}>("auth",{command:"google",returnTo});
       window.location.assign(url);
     } catch (error) { setError(messageOf(error)); setBusy(false); }
   }

@@ -3,6 +3,7 @@
   --ink:#172a26;
   --muted:#52665f;
   --line:#dce5df;
+  --control-border:#788a80;
   --wash:#f4f7f4;
   --surface:#fff;
   --paper:#f9faf7;
@@ -26,7 +27,7 @@ button, a, input, select, textarea { -webkit-tap-highlight-color:transparent; }
 :focus-visible { outline:3px solid #3e8a71; outline-offset:3px; }
 img { height:auto; max-width:100%; }
 input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea {
-  min-height:42px; width:100%; border:1px solid #ccd9d1; border-radius:9px; padding:8px 11px;
+  min-height:42px; width:100%; border:1px solid var(--control-border); border-radius:9px; padding:8px 11px;
   background:#fff; line-height:1.4; min-width:0;
 }
 input[type=checkbox],input[type=radio] { accent-color:var(--accent); min-width:16px; min-height:16px; margin:0; }
@@ -297,6 +298,7 @@ tbody tr:hover { background:#f8faf8; }
   .column-updated { display:none; }
 }
 @media(max-width:760px) {
+  input:not([type=checkbox]):not([type=radio]),select,textarea { font-size:16px; }
   .workspace-shell { display:block; }
   .sidebar { position:fixed;left:0;top:0;height:100dvh;display:none; visibility:hidden; }
   .sidebar.open { display:flex;visibility:visible; }

@@ -3,7 +3,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { definition } from "../../lib/definition";
 import type { AppRecord } from "../../lib/model";
-import { localInput } from "../../lib/validation";
+import { localInput,toInstant } from "../../lib/validation";
 import { weeklyOccurrences } from "../../lib/weekly-occurrences";
 
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
@@ -448,9 +448,27 @@ testWithGuest("published room search hands off the inquiry and calendar subscrip
   await guest.screenshot({path:"artifacts/venue-room-search.png",animations:"disabled",fullPage:true});
   await guest.getByRole("link",{name:"Request this room"}).click();
   await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+  await expect(guest.getByText(room.title+" · ",{exact:false})).toBeVisible();
+  await expect(guest.getByText(/Times shown in/)).toContainText("America/Los Angeles");
   await contact(guest,"Avery Room Search",uniqueEmail("room"));
   await guest.getByRole("button",{name:"Send inquiry",exact:true}).click();
   await expect(guest.getByText(room.title,{exact:true})).toBeVisible();
+  const remoteRoom=await page.request.post("/api/record",{data:{kind:"space",title:"East coast public room",
+    data:{location:fixture.ids.remote,capacity:1,guest_capacity:25,public:true}}});
+  expect(remoteRoom.ok(),await remoteRoom.text()).toBeTruthy();
+  const remote=await remoteRoom.json() as AppRecord;
+  await guest.goto("/request?"+new URLSearchParams({mode:"inquiry",location:fixture.ids.remote,space:remote.id,
+    starts:later(fixture.unusedAt),ends:later(fixture.unusedEnd),guests:"12"}));
+  await expect(guest.getByText(/Times shown in/)).toContainText("America/New York");
+  await expect(guest.getByText("East coast public room · North location")).toBeVisible();
+  await contact(guest,"Remote room inquiry",uniqueEmail("remote-room"));
+  const intake=guest.waitForResponse(response=>new URL(response.url()).pathname==="/api/intake" && response.request().method()==="POST");
+  await guest.getByRole("button",{name:"Send inquiry",exact:true}).click();
+  const created=await intake;
+  expect(created.ok(),await created.text()).toBeTruthy();
+  const {id:remoteInquiry}=await created.json();
+  const all=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+  expect(Date.parse(all.find(row=>row.id===remoteInquiry)!.starts_at!)).toBe(Date.parse(toInstant(later(fixture.unusedAt),"America/New_York")));
   const feed=await page.request.post("/api/calendar/feeds",{data:{action:"issue",venue:fixture.ids.site}});
   expect(feed.ok(),await feed.text()).toBeTruthy();
   const url=(await feed.json()).url as string;
@@ -705,4 +723,44 @@ testWithGuest("package holds require the invited email and preserve returning co
   const person=first(must(await db.from("app_records").select("data").eq("id",contactId).single()));
   expect(person.data.phone).toBe("+14155550181");
   expect(must(await db.from("app_allocations").select("record_id").eq("record_id",booking.record_id))).toHaveLength(1);
+});
+
+testWithGuest("signed-out workspace links recover the authorized record and logout can be retried",async ({guest})=>{
+  await guest.goto("/workspace?record="+fixture.ids.primary);
+  await expect(guest).toHaveURL(/\/sign-in\?next=/);
+  await guest.getByLabel("Email",{exact:true}).fill(fixture.ownerEmail);
+  await guest.getByLabel("Password",{exact:true}).fill(fixture.password);
+  await guest.getByRole("button",{name:"Sign in",exact:true}).click();
+  await expect(guest).toHaveURL(/\/workspace\?record=/);
+  await expect(dialog(guest)).toBeVisible();
+  await dialog(guest).getByRole("button",{name:"Close record"}).click();
+  const external=await guest.request.post("/api/auth",{data:{command:"password",returnTo:"https://example.test",email:fixture.ownerEmail,password:fixture.password}});
+  expect(external.status()).toBe(400);
+  await guest.route("**/api/auth",route=>route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Sign-out unavailable"})}));
+  await guest.getByRole("button",{name:"Sign out",exact:true}).click();
+  await expect(guest.getByRole("alert")).toContainText("retry");
+  await expect(guest).toHaveURL(/\/workspace/);
+  await guest.unroute("**/api/auth");
+  await guest.getByRole("button",{name:"Sign out",exact:true}).click();
+  await expect(guest).toHaveURL(/\/sign-in/);
+  expect((await guest.request.get("/api/workspace")).status()).toBe(401);
+  await guest.goto("/workspace?record="+fixture.ids.primary);
+  await expect(guest).toHaveURL(/\/sign-in\?next=/);
+});
+
+testWithGuest("catalog failure recovers while package dates and capacity remain actionable",async ({guest})=>{
+  let attempts=0;
+  await guest.route("**/api/public",route=>{
+    if (++attempts===1) return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Availability temporarily unavailable"})});
+    return route.continue();
+  });
+  await guest.goto("/request?mode=package&offer="+fixture.ids.offer);
+  await expect(guest.getByRole("alert")).toContainText("Availability temporarily unavailable");
+  await guest.getByRole("button",{name:"Retry availability"}).click();
+  await expect(guest.getByRole("radio",{name:/Supper Club Package/})).toBeChecked();
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveAttribute("required","");
+  await expect(guest.getByLabel("Ends at",{exact:true})).toHaveAttribute("required","");
+  await expect(guest.getByLabel("Guaranteed guest count",{exact:true})).toHaveAttribute("max",/\d+/);
+  await guest.getByRole("button",{name:"Request an event",exact:true}).click();
+  await expect(guest.getByRole("button",{name:"Send inquiry"})).toBeEnabled();
 });

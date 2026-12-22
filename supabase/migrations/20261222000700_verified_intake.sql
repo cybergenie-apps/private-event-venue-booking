@@ -48,7 +48,8 @@ begin
       for no key update;
     if offer.id is null or offer.version<>p_offer_version or offer.location_id is distinct from venue or
       p_row->'data'->>'package' is distinct from p_offer::text or p_row->>'status'<>'proposed' or
-      started is null or (p_row->>'ends_at')::timestamptz is null then
+      started is null or (p_row->>'ends_at')::timestamptz is null or
+      coalesce((p_row->'data'->>'guests')::integer,0)>coalesce((offer.data->>'guest_capacity')::integer,0) then
       raise exception 'STALE: This package changed. Refresh and review the options.';
     end if;
     if (select count(*) from public.app_intake i join public.app_records r on r.id=i.record_id

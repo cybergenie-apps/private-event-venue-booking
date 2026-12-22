@@ -17,6 +17,7 @@ export async function findVenueSpaces(profile:Profile|null,input:unknown) {
   const zone=stringValue(venue.data.timezone)||defaultZone;
   const starts=toInstant(form.starts,zone);
   const ends=toInstant(form.ends,zone);
+  if (!profile && Date.parse(starts)<=Date.now()) throw new AppError("Choose a future date for your event.");
   if (!starts || !ends || Date.parse(ends)<=Date.parse(starts)) throw new AppError("Enter a start and an end in the correct order.");
 
   const spaces=must(await db.from("app_records").select("*").eq("kind","space").eq("status","active")

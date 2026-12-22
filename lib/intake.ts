@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
-import type { Intake, AppRecord, FieldValue, Profile, PublicOffer, PortalView, RecordData } from "./model";
+import type { Intake, AppRecord, Profile, PublicOffer, PortalView, RecordData } from "./model";
 import { labelFor, numberValue, stringValue } from "./model";
 import { admin, appOrigin, first, integrationsMode, must, type AdminClient } from "./database";
 import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
+import { publicRoom,roomContext,type PublicRoom } from "./public-room";
 import { privacyNoticeUrl,smsNoticeVersion,smsPurpose } from "./consent";
 import { allowedPayments,bookingInvoiceTotals,venueInvoiceCheckoutAllowed } from "./payment-rules";
 
@@ -36,12 +37,19 @@ export async function publicCatalog() {
       .in("status",["open","active"]).order("starts_at",{ascending:true,nullsFirst:false}).limit(250);
     if (mode.futureOnly) query = query.gt("starts_at",new Date().toISOString());
     const rows = must(await query) as AppRecord[];
-    catalog[mode.key] = rows.map((row) => ({
-      id:row.id,title:row.title,starts_at:row.starts_at,ends_at:row.ends_at,description:stringValue(row.data.description) || null,
-      amount_cents:row.amount_cents,detail:Object.fromEntries(
-        [...mode.catalogFields ?? [],"activity","timezone"].filter((key) => row.data[key] !== undefined).map((key) => [key,row.data[key]]),
-      ),
-    }));
+    const contextIds=[...new Set(rows.flatMap(row=>[row.location_id,stringValue(row.data.space)]).filter((id):id is string=>!!id))];
+    const contexts=new Map((contextIds.length?must(await db.from("app_records").select("*").in("id",contextIds))??[]:[])
+      .map((item:AppRecord)=>[item.id,item]));
+    catalog[mode.key] = rows.flatMap(row => {
+      const room=mode.key==="package"?roomContext(contexts.get(stringValue(row.data.space)),contexts.get(row.location_id??"")):null;
+      if (mode.key==="package" && !room) return [];
+      const detail=Object.fromEntries([...mode.catalogFields ?? [],"activity","timezone"]
+        .filter(key=>row.data[key]!==undefined).map(key=>[key,row.data[key]]));
+      if (room) Object.assign(detail,{timezone:room.timezone,venue_name:room.venue,room_name:room.room,
+        guest_capacity:Math.min(room.capacity,numberValue(row.data.guest_capacity))});
+      return [{id:row.id,title:row.title,starts_at:row.starts_at,ends_at:row.ends_at,
+        description:stringValue(row.data.description)||null,amount_cents:row.amount_cents,detail}];
+    });
   }
   const options: {id:string; kind:string; activity:string; title:string; amount:number}[] = [];
   if (definition.slug === "tour-booking") {
@@ -73,11 +81,6 @@ export async function createPortalLink(profile: Profile, id: string) {
   const expires = new Date(Date.now() + 30*86400000).toISOString();
   must(await db.rpc("app_issue_guest_link",{p_record:row.id,p_version:row.version,p_hash:tokenHash(token),p_expires:expires}));
   return {url:"/portal/" + token,expires};
-}
-
-function inputValue(value: unknown): FieldValue {
-  if (typeof value === "number" || typeof value === "string" || typeof value === "boolean" || Array.isArray(value)) return value as FieldValue;
-  return null;
 }
 
 function canonicalJson(value:unknown):string {
@@ -128,16 +131,16 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
     }
   }
 
-  if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
-    if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
-    const room=must(await db.from("app_records").select("*").eq("id",data.requested_spaces[0])
-      .eq("kind","space").eq("status","active").eq("data->>public","true").maybeSingle()) as AppRecord|null;
-    if(!room?.location_id)
-      throw new AppError("This room is no longer published.",409);
-    data.location=room.location_id;
-  }else if(mode.kind==="inquiry") delete data.location;
-  if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
-    throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");
+  let room:PublicRoom|null=null;
+  if (mode.kind==="inquiry" && Array.isArray(data.requested_spaces) && data.requested_spaces.length) {
+    if (data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
+    room=await publicRoom(db,data.requested_spaces[0],true);
+    if (!room) throw new AppError("This room is no longer published.",409,"OFFER");
+    data.location=room.locationId;
+  } else if (mode.kind==="inquiry") delete data.location;
+  if (mode.key==="package" && offer) {
+    room=await publicRoom(db,stringValue(offer.data.space),false,offer.location_id??undefined);
+    if (!room || room.locationId!==offer.location_id) throw new AppError("This package is no longer available.",409,"OFFER");
   }
   if (mode.kind === "reservation" && offer) {
     const activity = await recordById(db,stringValue(offer.data.activity));
@@ -188,6 +191,10 @@ export async function submitIntake(input: IntakeInput,source:string|null=null) {
   const rawTitle = input.title || (offer ? (mode.title ?? entity.label) + " · " + offer.title : entity.label + " from " + input.name);
   const title = rawTitle.slice(0,180);
   const prepared=await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status,data});
+  const guestLimit=room ? Math.min(room.capacity,offer?numberValue(offer.data.guest_capacity):room.capacity):null;
+  if (guestLimit!==null && numberValue(prepared.row.data.guests)>guestLimit) {
+    throw new AppError("The selected room or package cannot fit that group. Send an inquiry for another room.");
+  }
   if (prepared.row.starts_at && Date.parse(prepared.row.starts_at)<=Date.now()) {
     throw new AppError("Choose a future date for your event.");
   }

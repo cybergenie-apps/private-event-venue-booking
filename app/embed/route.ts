@@ -42,7 +42,7 @@ export async function GET(request:Request) {
       }).join("")+'</ul>' : '<p role="status">No published room fits this date and group.</p>';
     }catch(error){searchResults='<p role="alert">'+html(error instanceof AppError?error.message:"Availability could not load. Try again.")+'</p>';}
   }
-  const searchForm='<form method="get" action="/embed"><input type="hidden" name="location" value="'+id.data+'">'+
+  const searchForm='<p>Times shown in '+html(String(location.data.timezone||'America/Los_Angeles'))+'.</p><form method="get" action="/embed"><input type="hidden" name="location" value="'+id.data+'">'+
     '<label>Starts <input type="datetime-local" name="starts" value="'+html(starts)+'" required></label>'+
     '<label>Ends <input type="datetime-local" name="ends" value="'+html(ends)+'" required></label>'+
     '<label>Guests <input type="number" name="guests" value="'+html(guests)+'" min="1" max="10000" required></label>'+

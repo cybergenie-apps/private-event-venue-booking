@@ -81,6 +81,7 @@ type FieldProps = {
   choices?:Choice[];
   timezone:string;
   prefix?:string;
+  minDateTime?:string;
 };
 
 type EditableLine = {description:string;quantity:number|string;price:string|number};
@@ -102,7 +103,7 @@ function LineItems({id,value,change}:{id:string;value:unknown;change:(value:unkn
   </div>;
 }
 
-export function FieldInput({field,value,change,records,people,choices,timezone,prefix="field"}:FieldProps) {
+export function FieldInput({field,value,change,records,people,choices,timezone,prefix="field",minDateTime}:FieldProps) {
   const id = prefix + "-" + field.key;
   const input = (typeof value === "string" || typeof value === "number") ? String(value) : "";
   const options = choices ?? (field.type === "person" ? (people ?? []).map((person) => ({id:person.id,title:person.name}))
@@ -149,7 +150,7 @@ export function FieldInput({field,value,change,records,people,choices,timezone,p
     : <div className={field.type === "money" ? "currency-field" : undefined}>
       {field.type === "money" ? <span aria-hidden="true">$</span>:null}
       <input id={id} aria-label={field.label} type={type} value={valueForDisplay} required={field.required}
-        min={field.min} max={field.max} maxLength={field.type === "text" ? 300 : undefined}
+        min={field.type==="datetime"?minDateTime:field.min} max={field.max} maxLength={field.type === "text" ? 300 : undefined}
         step={field.type === "integer" ? 1 : field.type === "money" || field.type === "percent" ? 0.01 : undefined}
         onChange={(event) => change(event.target.value)}/>
     </div>}
