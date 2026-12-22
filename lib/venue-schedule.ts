@@ -2,8 +2,8 @@ import { admin,must } from "./database";
 import { queueMessage } from "./messages";
 import type { AppRecord } from "./model";
 import { numberValue,stringValue } from "./model";
-import { prepareRecord,recordById,writePrepared } from "./records";
-import { AppError } from "./validation";
+import { defaultZone,prepareRecord,recordById,writePrepared } from "./records";
+import { AppError,venueDate } from "./validation";
 
 export async function promoteVenueHolds() {
   const db=admin();
@@ -14,13 +14,13 @@ export async function promoteVenueHolds() {
     try {
       const prepared=await prepareRecord(db,{kind:row.kind,title:row.title,status:"held",version:row.version},row);
       const saved=await writePrepared(db,prepared,undefined,{origin:"hold_queue"});
+      promoted++;
       if (saved.customer_id) {
         const contact=await recordById(db,saved.customer_id);
-        if (contact.data.email) await queueMessage(saved,{channel:"email",subject:"A venue date is available",
+        if (contact.data.email && contact.data.identity_state!=="provisional") await queueMessage(saved,{channel:"email",subject:"A venue date is available",
           body:"Your requested booking is now on hold. Open the booking to see its current hold and follow up.",link:true,
           expectedHold:saved.hold_until??undefined,dedup:"venue-hold:"+saved.id+":"+saved.version});
       }
-      promoted++;
     } catch(error) {
       if (!(error instanceof AppError && ["CAPACITY","STALE","SCHEDULE","HOLD_EXPIRED"].includes(error.code))) throw error;
     }
@@ -30,14 +30,16 @@ export async function promoteVenueHolds() {
 
 export async function issueVenueInstallments() {
   const db=admin();
-  const today=new Date().toISOString().slice(0,10);
-  const rows=must(await db.from("app_records").select("*").eq("kind","installment").eq("status","planned").lte("data->>due_on",today)
+  const now=Date.now();
+  const latestDate=new Date(now+14*3600000).toISOString().slice(0,10);
+  const rows=must(await db.from("app_records").select("*").eq("kind","installment").eq("status","planned").lte("data->>due_on",latestDate)
     .order("data->>due_on").order("created_at").limit(60)) as AppRecord[];
   let posted=0;
   for (const row of rows) {
     if (!row.parent_id) continue;
     const event=await recordById(db,row.parent_id);
-    if (!["accepted","confirmed","completed"].includes(event.status)) continue;
+    if (!["accepted","confirmed","completed"].includes(event.status) ||
+      stringValue(row.data.due_on)>venueDate(stringValue(event.data.timezone)||defaultZone,now)) continue;
     const choice=stringValue(row.data.calculation);
     const cents=choice==="Percent" ? Math.round(event.amount_cents*numberValue(row.data.percent)/100) :
       choice==="Remaining"?-1:row.amount_cents;

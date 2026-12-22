@@ -3,10 +3,10 @@ import { taskTitles } from "../lib/validation";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { definition } from "../lib/definition";
-import type { AppDefinition, Entity } from "../lib/model";
-import { allowedPayments } from "../lib/payment-rules";
+import type { AppDefinition, AppRecord, Entity } from "../lib/model";
+import { allowedPayments,bookingInvoiceTotals,venueInvoiceCheckoutAllowed } from "../lib/payment-rules";
 import { csvCell, readCsv } from "../lib/csv";
-import { e164, localInput, moneyCents, normalizeDraft, toInstant, totalAmount } from "../lib/validation";
+import { e164, localInput, moneyCents, normalizeDraft, toInstant, totalAmount,venueDate } from "../lib/validation";
 
 const app:AppDefinition = definition;
 test("vertical forms and transitions only reference supported business records", () => {
@@ -169,4 +169,25 @@ test("Twilio consent uses the verified inbound Message resource time", async (t)
   assert.equal(await twilioInboundMessageTime(message.sid, message.from), null);
   response = new Response(null, { status: 503 });
   assert.equal(await twilioInboundMessageTime(message.sid, message.from), null);
+});
+
+test("booking totals distinguish booking invoices, extras and amounts not yet invoiced",()=>{
+  const event={id:"event",kind:"event",status:"accepted",customer_id:"customer",amount_cents:10000,data:{}} as AppRecord;
+  const invoice=(stage:string,amount:number,paid:number,customer=event.customer_id,status="open")=>({
+    kind:"invoice",parent_id:event.id,customer_id:customer,amount_cents:amount,status,data:{invoice_stage:stage,paid_cents:paid},
+  } as AppRecord);
+  const deposit=invoice("deposit",3000,2000);
+  assert.deepEqual(bookingInvoiceTotals(event,[deposit,invoice("installment",3000,1000),invoice("extra",1000,250),
+    invoice("balance",5000,5000,"other"),invoice("deposit",5000,0,event.customer_id,"void")]),
+    {paid:3000,unbilled:4000,additional:750});
+  assert.equal(venueInvoiceCheckoutAllowed(deposit,event),true);
+  assert.equal(venueInvoiceCheckoutAllowed(deposit,{...event,status:"expired"}),false);
+  assert.equal(venueInvoiceCheckoutAllowed(invoice("extra",1000,0),{...event,status:"cancelled"}),true);
+  assert.equal(venueInvoiceCheckoutAllowed(deposit,{...event,customer_id:"other"}),false);
+});
+
+test("venue date is evaluated at the venue’s local midnight",()=>{
+  const now=Date.parse("2026-07-01T02:00:00Z");
+  assert.equal(venueDate("America/Los_Angeles",now),"2026-06-30");
+  assert.equal(venueDate("Pacific/Kiritimati",Date.parse("2026-06-30T12:00:00Z")),"2026-07-01");
 });

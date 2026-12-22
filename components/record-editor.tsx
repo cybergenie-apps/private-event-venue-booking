@@ -8,7 +8,7 @@ import { EventTasks } from "./event-tasks";
 import { RepeatEvent } from "./repeat-event";
 import type { AppRecord, Charge, Conversion, Entity, EventRow, FileRow, MessageRow, PaymentPurpose, PortalView, Profile, RecordDraft } from "@/lib/model";
 import { allowedStates, isOperator, labelFor, numberValue, stringValue } from "@/lib/model";
-import { allowedPayments } from "@/lib/payment-rules";
+import { allowedPayments,venueInvoiceCheckoutAllowed } from "@/lib/payment-rules";
 import { OfflineReceipts } from "./offline-receipts";
 import { IssueVenueInvoice,VenueInstallmentPreview } from "./venue-operations";
 import { centsInput, fieldToDraft } from "@/lib/validation";
@@ -167,6 +167,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     : entity.states;
   const related = id ? records.filter((row)=>row.parent_id===id || row.data.asset===id || row.data.plan===id ||
     row.data.preventive===id || record?.kind==="customer"&&row.customer_id===id).slice(0,25) : [];
+  const checkoutAllowed=record?venueInvoiceCheckoutAllowed(record,records.find(row=>row.id===record.parent_id)):false;
   const tabs = ["details", ...(id ? ["activity"] : []),
     ...(id && operator && ["inquiry","event","invoice"].includes(entity.key) ? ["customer"] : []),
     ...(id && operator && entity.key==="event" ? ["event_tasks"] : [])];
@@ -288,9 +289,10 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
           <div className="totals"><div><span>Total</span><strong>{Money(record.amount_cents)}</strong></div>
             <div><span>Paid</span><strong>{Money(numberValue(record.data.paid_cents))}</strong></div></div>
           {lineItems(record.data.line_items).length ? <p className="muted">See the document for its itemized subtotal.</p>:null}
+          {!checkoutAllowed?<p className="notice">This invoice is unavailable for online checkout.</p>:null}
           {!checkout ? <div className="actions">
             {allowedPayments(entity,record).map((rule)=><button className="button subtle" key={rule.purpose}
-              disabled={busy||mode==="disabled"} onClick={()=>start(rule.purpose)}>{rule.label} · {Money(rule.amount)}</button>)}
+              disabled={busy||mode==="disabled"||!checkoutAllowed} onClick={()=>start(rule.purpose)}>{rule.label} · {Money(rule.amount)}</button>)}
           </div>:<div className="notice"><p>Local test checkout · {Money(checkout.amount)}</p>
             <button className="button primary" disabled={busy} onClick={complete}>Complete test payment</button></div>}
           {detail?.payments.length ? <ul className="payment-list">{detail.payments.map((item)=><li key={item.id}>

@@ -12,3 +12,27 @@ export function allowedPayments(entity: Pick<Entity,"payments">, record: Pick<Ap
     return {...rule,amount};
   }).filter((rule) => rule.amount > 0);
 }
+
+export function isBookingInvoice(invoice:AppRecord,event:AppRecord) {
+  return invoice.kind==="invoice" && invoice.parent_id===event.id && invoice.customer_id===event.customer_id &&
+    invoice.status!=="void" && ["deposit","balance","installment"].includes(String(invoice.data.invoice_stage));
+}
+
+export function bookingInvoiceTotals(event:AppRecord,invoices:AppRecord[]) {
+  const current=invoices.filter(invoice=>invoice.kind==="invoice" && invoice.parent_id===event.id &&
+    invoice.customer_id===event.customer_id && ["open","overdue","paid"].includes(invoice.status));
+  const booking=current.filter(invoice=>isBookingInvoice(invoice,event));
+  const additional=current.filter(invoice=>!isBookingInvoice(invoice,event));
+  return {
+    paid:booking.reduce((sum,invoice)=>sum+numberValue(invoice.data.paid_cents),0),
+    unbilled:Math.max(0,event.amount_cents-booking.reduce((sum,invoice)=>sum+invoice.amount_cents,0)),
+    additional:additional.reduce((sum,invoice)=>sum+Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents)),0),
+  };
+}
+
+export function venueInvoiceCheckoutAllowed(invoice:AppRecord,parent:AppRecord|undefined,now=Date.now()) {
+  if (invoice.kind!=="invoice" || !invoice.parent_id) return true;
+  if (!parent || parent.kind!=="event" || parent.id!==invoice.parent_id || parent.customer_id!==invoice.customer_id) return false;
+  return invoice.data.invoice_stage!=="deposit" || ["accepted","confirmed","completed"].includes(parent.status) &&
+    (!parent.hold_until || Date.parse(parent.hold_until)>now);
+}

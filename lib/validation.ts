@@ -67,6 +67,10 @@ export function localInput(iso: string, zone: string) {
   return Number.isFinite(value) ? asLocal(value, zone).slice(0, 16) : "";
 }
 
+export function venueDate(zone:string,instant=Date.now()) {
+  return asLocal(instant,zone).slice(0,10);
+}
+
 export function toInstant(value: string, zone: string) {
   if (instantPattern.test(value) && Number.isFinite(Date.parse(value))) {
     return new Date(value).toISOString();

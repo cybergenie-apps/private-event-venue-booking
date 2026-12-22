@@ -161,6 +161,8 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
     await guest.locator("section").filter({has:invoices}).getByRole("button",{name:/INV-/}).click();
     await pay(guest,/^Pay invoice/);
     await guest.screenshot({path:"artifacts/booking-invoice.png",animations:"disabled",fullPage:true});
+    const bookingSummary=await guest.request.get("/api/portal?token="+token);
+    expect((await bookingSummary.json())).toMatchObject({paid_cents:35000,unbilled_cents:125000});
     await page.goto("/workspace?record="+event.id);
     await expect(dialog(page).getByLabel("Status",{exact:true})).toHaveValue("accepted");
     await dialog(page).getByLabel("Status",{exact:true}).selectOption("confirmed");

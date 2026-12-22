@@ -388,6 +388,9 @@ begin
     if invoice.customer_id is distinct from booking.customer_id then raise exception 'PAYMENT: Use a new invoice request for this customer.'; end if;
     return invoice;
   end if;
+  if p_stage='installment' and not p_scheduled and p_due>(now() at time zone coalesce(booking.data->>'timezone','America/Los_Angeles'))::date then
+    raise exception 'PAYMENT: The installment is not due at this venue yet.';
+  end if;
   if p_stage<>'extra' and exists(select 1 from public.app_records where kind='invoice' and parent_id=booking.id
     and customer_id is distinct from booking.customer_id and status<>'void' and data->>'invoice_stage' in ('deposit','balance','installment')) then
     raise exception 'PAYMENT: Resolve the previous customer’s booking invoices before issuing a new one.';

@@ -5,7 +5,7 @@ import { admin, appOrigin, first, integrationsMode, must, type AdminClient } fro
 import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
 import { privacyNoticeUrl,smsNoticeVersion,smsPurpose } from "./consent";
-import { allowedPayments } from "./payment-rules";
+import { allowedPayments,bookingInvoiceTotals,venueInvoiceCheckoutAllowed } from "./payment-rules";
 
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 export const newToken = () => randomBytes(32).toString("base64url");
@@ -238,14 +238,20 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   data.timezone = row.data.timezone ?? null;
   data.payment_status = row.data.payment_status ?? null;
   const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
-    .select("id,title,status,amount_cents,data").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
+    .select("id,title,kind,status,amount_cents,data,customer_id,parent_id").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
     .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
+  const totals=row.kind==="event"?bookingInvoiceTotals(row,invoices):null;
+  const parent=row.kind==="invoice" && row.parent_id ? await recordById(db,row.parent_id).catch(()=>undefined) : undefined;
+  const eligible=venueInvoiceCheckoutAllowed(row,parent);
   return {
+    ...(totals?{unbilled_cents:totals.unbilled,additional_balance_cents:totals.additional}:{}),
+    ...(row.data.payment_status==="needs_review"?{paymentNotice:"The venue is reviewing a payment on this invoice."}:
+      !eligible?{paymentNotice:"This invoice is unavailable for checkout. Contact the venue."}:{}),
     ...(reviewed ? {review:{version:reviewed.version,digest:reviewed.digest}} : {}),
     invoices:invoices.map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
     id:row.id,kind:row.kind,title:row.title,status:expired ? "expired" : row.status,amount_cents:row.amount_cents,
-    paid_cents:numberValue(row.data.paid_cents),hold_until:row.hold_until,starts_at:row.starts_at,ends_at:row.ends_at,data,
+    paid_cents:totals?.paid??numberValue(row.data.paid_cents),hold_until:row.hold_until,starts_at:row.starts_at,ends_at:row.ends_at,data,
     signature:stringValue(row.data.signed_name) || undefined,
     canAccept:!expired && entity.guestAccept?.from === row.status &&
       (!row.data.valid_until || stringValue(row.data.valid_until) >= new Date().toISOString().slice(0,10)),
@@ -254,7 +260,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
       !["cancelled","refunded","closed","completed","expired"].includes(row.status),
     canWaive:row.kind === "reservation" && ["pending","confirmed"].includes(row.status) &&
       !!row.data.waiver_text && !row.data.waiver_signed && !expired,
-    payments:expired ? [] : allowedPayments(entity,row).map(({purpose,label,amount}) => ({purpose,label,amount})),
+    payments:expired || !eligible ? [] : allowedPayments(entity,row).map(({purpose,label,amount}) => ({purpose,label,amount})),
   };
 }
 

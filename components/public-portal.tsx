@@ -121,11 +121,14 @@ export function PublicPortal({token}:{token:string}) {
         {lines.length > 0 ? <div className="line-summary">
           {lines.map((line,index) => <div key={index}><span>{line.description} × {line.quantity}</span><strong>{Money(line.unit_cents*line.quantity)}</strong></div>)}
         </div>:null}
-        {record.amount_cents > 0 ? <div className="totals">
-          <div><span>Total</span><strong>{Money(record.amount_cents)}</strong></div>
-          <div><span>Paid</span><strong>{Money(record.paid_cents)}</strong></div>
-          <div><span>Balance</span><strong>{Money(Math.max(0,record.amount_cents-record.paid_cents))}</strong></div>
+        {record.amount_cents > 0 || !!record.additional_balance_cents ? <div className="totals">
+          <div><span>{record.kind==="event"?"Booking total":"Total"}</span><strong>{Money(record.amount_cents)}</strong></div>
+          <div><span>{record.kind==="event"?"Booking paid":"Paid"}</span><strong>{Money(record.paid_cents)}</strong></div>
+          <div><span>{record.kind==="event"?"Booking balance":"Balance"}</span><strong>{Money(Math.max(0,record.amount_cents-record.paid_cents))}</strong></div>
+          {record.unbilled_cents?<div><span>Not yet invoiced</span><strong>{Money(record.unbilled_cents)}</strong></div>:null}
+          {record.additional_balance_cents?<div><span>Additional invoice balance</span><strong>{Money(record.additional_balance_cents)}</strong></div>:null}
         </div> : null}
+        {record.paymentNotice?<p className="notice" role="status">{record.paymentNotice}</p>:null}
         {record.signature ? <p className="notice">Accepted by {record.signature}.</p>:null}
         {record.status === "waitlisted" ? <p className="notice">You’re on the waitlist. The studio can move you into a spot when one opens.</p>:null}
       </article>

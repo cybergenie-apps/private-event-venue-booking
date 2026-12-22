@@ -5,7 +5,7 @@ import { queueMessage } from "./messages";
 import type { AppRecord,Profile } from "./model";
 import { numberValue,stringValue } from "./model";
 import { assertOperator,assertReader,defaultZone,recordById } from "./records";
-import { AppError,moneyCents,parse,uuid } from "./validation";
+import { AppError,moneyCents,parse,uuid,venueDate } from "./validation";
 
 export async function issueVenueInvoice(input:unknown,profile:Profile) {
   assertOperator(profile);
@@ -42,8 +42,7 @@ export async function processVenueInvoices() {
   for (let row of rows) {
     const due=stringValue(row.data.due_on);
     if (!due || !row.customer_id) continue;
-    const localToday=new Intl.DateTimeFormat("sv-SE",{timeZone:stringValue(row.data.timezone)||defaultZone,dateStyle:"short"})
-      .format(new Date());
+    const localToday=venueDate(stringValue(row.data.timezone)||defaultZone);
     if (due>localToday) continue;
     const status=due===localToday?"open":"overdue";
     if (row.status!==status) {
