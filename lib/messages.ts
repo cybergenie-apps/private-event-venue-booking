@@ -99,7 +99,8 @@ async function deliver(job: MessageRow): Promise<Delivery | null> {
     const invoice=await recordById(db,job.record_id);
     const contact=invoice.customer_id ? await recordById(db,invoice.customer_id):null;
     if (!["open","overdue"].includes(invoice.status) || invoice.data.due_on!==job.invoice_due ||
-      invoice.data.send_reminders!==true || Number(invoice.data.paid_cents ?? 0)>=invoice.amount_cents ||
+      invoice.data.send_reminders!==true || invoice.data.payment_status==="needs_review" ||
+      !must(await db.rpc("app_invoice_checkout_ready",{p_record:invoice.id})) || Number(invoice.data.paid_cents ?? 0)>=invoice.amount_cents ||
       contact?.data.email!==job.recipient) return {status:"suppressed",id:null};
   }
   if (job.channel === "sms") {

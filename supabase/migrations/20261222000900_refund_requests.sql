@@ -8,12 +8,15 @@ create table public.app_refund_requests (
   base_refunded integer not null check(base_refunded>=0),
   provider_intent text not null,
   provider_refund text unique,
+  provider_status text,
+  needs_lookup boolean not null default false,
+  acknowledged_at timestamptz,
   status text not null default 'pending' check(status in ('pending','requested','settled','failed')),
   created_at timestamptz not null default now()
 );
 create unique index app_one_outstanding_refund on public.app_refund_requests(payment_id) where status in ('pending','requested');
 alter table public.app_refund_requests enable row level security;
-revoke all on public.app_refund_requests from public,anon,authenticated;
+revoke all on public.app_refund_requests from public,anon,authenticated,service_role;
 grant select,insert,update on public.app_refund_requests to service_role;
 
 create function public.app_prepare_refund(p_actor uuid,p_record uuid,p_payment uuid,p_key uuid,p_requested integer)
@@ -39,17 +42,20 @@ begin
     end if;
     if operation.status='pending' and (operation.created_at<=now()-interval '23 hours' or
       payment.refunded<>operation.base_refunded) then
-      raise exception 'PAYMENT: This refund needs provider reconciliation before retrying.';
+      update public.app_refund_requests set needs_lookup=true where id=operation.id returning * into operation;
     end if;
     return operation;
   end if;
-  if exists(select 1 from public.app_refund_requests where payment_id=p_payment and status in ('pending','requested')) then
+  if exists(select 1 from public.app_refund_requests where payment_id=p_payment and (status in ('pending','requested') or acknowledged_at is null)) then
     raise exception 'PAYMENT: An earlier refund is awaiting confirmation. Retry the original request or reconcile it first.';
   end if;
-  cents:=coalesce(p_requested,payment.amount-payment.refunded);
+  cents:=coalesce(p_requested,coalesce(payment.received_amount,payment.amount)-payment.refunded);
   if payment.provider_intent is null or payment.paid_at is null or payment.status not in ('paid','issue') or
-    cents<=0 or cents>payment.amount-payment.refunded then
-    raise exception 'PAYMENT: This payment cannot be refunded for that amount.';
+    payment.review_required or (payment.status='issue' and payment.received_currency is distinct from payment.currency) then
+    raise exception 'REFUND_INPUT: Reconcile this payment with the provider before requesting a refund.';
+  end if;
+  if cents<=0 or cents>coalesce(payment.received_amount,payment.amount)-payment.refunded then
+    raise exception 'REFUND_INPUT: Enter a refund within the remaining received amount.';
   end if;
   insert into public.app_refund_requests(id,payment_id,record_id,actor_id,requested_amount,amount,base_refunded,provider_intent)
     values(p_key,p_payment,p_record,p_actor,p_requested,cents,payment.refunded,payment.provider_intent) returning * into operation;
@@ -59,12 +65,15 @@ $$;
 
 create function public.app_record_refund_result(p_key uuid,p_provider text,p_intent text,p_amount integer,p_status text)
 returns text language plpgsql set search_path=public,pg_catalog as $$
-declare operation public.app_refund_requests;
+declare
+  operation public.app_refund_requests;
+  payment public.app_payments;
+  provider_state text;
 begin
   select * into operation from public.app_refund_requests where id=p_key;
   if operation.id is null then return 'unmatched'; end if;
   perform public.app_lock_billing_record(operation.record_id);
-  perform id from public.app_payments where id=operation.payment_id for update;
+  select * into payment from public.app_payments where id=operation.payment_id for update;
   select * into operation from public.app_refund_requests where id=p_key for update;
   if operation.id is null or operation.provider_intent is distinct from p_intent or operation.amount<>p_amount or
     (operation.provider_refund is not null and operation.provider_refund<>p_provider) then return 'unmatched'; end if;
@@ -72,20 +81,39 @@ begin
     insert into public.app_events(record_id,actor_id,type,detail) values(operation.record_id,operation.actor_id,'refund_requested',
       jsonb_build_object('amount',operation.amount,'provider_status',p_status,'request',operation.id));
   end if;
-  update public.app_refund_requests set provider_refund=p_provider,
+  provider_state:=case when operation.provider_status in ('succeeded','failed','canceled') then operation.provider_status else p_status end;
+  update public.app_refund_requests set provider_refund=p_provider,provider_status=provider_state,needs_lookup=false,
     status=case when status in ('settled','failed') then status
-      when p_status in ('failed','canceled') then 'failed' else 'requested' end
+      when provider_state in ('failed','canceled') then 'failed'
+      when provider_state='succeeded' and not payment.review_required and payment.refunded>=base_refunded+amount then 'settled'
+      else 'requested' end
     where id=p_key returning * into operation;
   return operation.status;
 end;
 $$;
 
+create function public.app_ack_refund(p_actor uuid,p_record uuid,p_payment uuid,p_key uuid) returns void
+language plpgsql set search_path=public,pg_catalog as $$
+begin
+  if not exists(select 1 from public.app_profiles where id=p_actor and active and role in ('owner','manager')) then
+    raise exception 'ACCESS: A manager is needed to acknowledge a refund.';
+  end if;
+  perform public.app_lock_billing_record(p_record);
+  perform id from public.app_payments where id=p_payment and record_id=p_record for update;
+  update public.app_refund_requests set acknowledged_at=coalesce(acknowledged_at,now())
+    where id=p_key and payment_id=p_payment and record_id=p_record and status in ('settled','failed');
+  if not found then raise exception 'PAYMENT: Wait for the provider result before acknowledging this refund.'; end if;
+end;
+$$;
+revoke all on function public.app_ack_refund(uuid,uuid,uuid,uuid) from public,anon,authenticated;
+grant execute on function public.app_ack_refund(uuid,uuid,uuid,uuid) to service_role;
+
 create function public.app_settle_refund_requests() returns trigger
 language plpgsql set search_path=public,pg_catalog as $$
 begin
-  if new.refunded>old.refunded then
+  if new.refunded>old.refunded and not new.review_required then
     update public.app_refund_requests set status='settled' where payment_id=new.id and status in ('pending','requested')
-      and new.refunded>=base_refunded+amount;
+      and provider_refund is not null and provider_status='succeeded' and new.refunded>=base_refunded+amount;
   end if;
   return new;
 end;
@@ -119,7 +147,7 @@ begin
     raise exception 'PAYMENT: Reverse the entire allocated receipt from the event’s Customer tools.';
   end if;
   if payment.status='refunded' then return item; end if;
-  if exists (select 1 from public.app_payments where record_id=item.id and status in ('open','issue')) then
+  if exists (select 1 from public.app_payments where record_id=item.id and (status in ('open','issue') or review_required)) then
     raise exception 'PAYMENT: Finish or expire the active online checkout before reversing an offline payment.';
   end if;
   update public.app_payments set status='refunded',refunded=amount where id=payment.id;

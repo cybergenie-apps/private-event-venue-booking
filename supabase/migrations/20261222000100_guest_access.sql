@@ -48,7 +48,7 @@ begin
     (not p_signing and item.kind not in ('inquiry','event','invoice')) or
     (item.kind='invoice' and item.status not in ('open','overdue','paid')) then return null; end if;
   if item.kind in ('invoice','agreement') and (booking.id is null or booking.id is distinct from item.parent_id or
-    booking.customer_id is distinct from item.customer_id) then return null; end if;
+    booking.customer_id is distinct from item.customer_id or booking.location_id is distinct from item.location_id) then return null; end if;
   select * into contact from public.app_records where id=item.customer_id and kind='customer' and status='active' for no key update;
   if contact.id is null then return null; end if;
   return jsonb_build_object('record',item.id,'generation',item.guest_generation,

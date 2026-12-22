@@ -5,7 +5,7 @@ create table public.app_agreement_documents (
   issued_at timestamptz not null default now()
 );
 alter table public.app_agreement_documents enable row level security;
-revoke all on public.app_agreement_documents from public,anon,authenticated;
+revoke all on public.app_agreement_documents from public,anon,authenticated,service_role;
 grant select,insert on public.app_agreement_documents to service_role;
 
 create function public.app_agreement_schedule(p_booking uuid) returns jsonb
@@ -19,18 +19,25 @@ create function public.app_agreement_snapshot(p_agreement uuid) returns jsonb
 language plpgsql set search_path=public,pg_catalog as $$
 declare
   item public.app_records;
+  booking public.app_records;
   base jsonb;
   target jsonb;
+  proposal jsonb;
 begin
   select * into item from public.app_records where id=p_agreement;
+  select * into booking from public.app_records where id=item.parent_id;
   base:=public.app_agreement_schedule(item.parent_id);
+  if item.data->>'agreement_type'<>'Addendum' and booking.status='proposed' then
+    proposal:=public.app_proposal_review(booking.id,booking.version);
+  end if;
   target:=base;
   if item.data->>'agreement_type'='Addendum' then
     target:=base||jsonb_strip_nulls(jsonb_build_object('starts_at',item.data->'new_start',
       'ends_at',item.data->'new_end','space_ids',item.data->'new_spaces'));
   end if;
   return jsonb_build_object('title',item.title,'type',item.data->>'agreement_type','terms',item.data->>'terms',
-    'summary',item.data->>'change_summary','base',base,'target',target,
+    'summary',item.data->>'change_summary','base',base,'target',target,'proposal',proposal,
+    'venue',(select title from public.app_records where id::text=target->>'location'),
     'rooms',public.app_record_labels(target->'space_ids'));
 end;
 $$;
@@ -111,6 +118,8 @@ declare
   applied text:='ready';
   failure text;
   document public.app_agreement_documents;
+  proposal jsonb;
+  agreed_name text;
 begin
   signer:=public.app_signer_current(p_token);
   if signer.agreement_id is null then return 'invalid'; end if;
@@ -124,6 +133,14 @@ begin
   select * into document from public.app_agreement_documents where agreement_id=item.id;
   if document.digest is distinct from p_digest or document.digest is null or
     document.snapshot->'base' is distinct from public.app_agreement_schedule(item.parent_id) then return 'stale'; end if;
+  select * into booking from public.app_records where id=item.parent_id and kind='event';
+  proposal:=document.snapshot->'proposal';
+  if item.data->>'agreement_type'<>'Addendum' then
+    if jsonb_typeof(proposal)='object' then
+      if booking.status<>'proposed' or booking.version<>(proposal->>'version')::integer then return 'stale'; end if;
+      if (public.app_proposal_review(booking.id,booking.version)->>'digest') is distinct from proposal->>'digest' then return 'stale'; end if;
+    elsif booking.status='proposed' then return 'stale'; end if;
+  end if;
   if not p_decline and not coalesce(p_consent,false) then return 'invalid'; end if;
   if p_decline then
     update public.app_venue_signers set declined_at=now(),code_hash=null where token_hash=p_token;
@@ -148,19 +165,24 @@ begin
       target:=target||jsonb_build_object('starts_at',document.snapshot->'target'->>'starts_at','ends_at',document.snapshot->'target'->>'ends_at');
     elsif booking.status='proposed' then
       target:=target||jsonb_build_object('status','accepted');
-      event_data:=event_data||jsonb_build_object('signed_name',coalesce(
-        (select signed_name from public.app_venue_signers where agreement_id=item.id and signer_role='Customer'),trim(p_name)),'signed_at',now());
+      agreed_name:=coalesce((select signed_name from public.app_venue_signers where agreement_id=item.id and signer_role='Customer'),trim(p_name));
+      event_data:=event_data||jsonb_build_object('signed_name',agreed_name,'signed_at',now(),'accepted_digest',proposal->>'digest');
     end if;
     chosen_spaces:=array(select value::uuid from jsonb_array_elements_text(coalesce(event_data->'spaces','[]'::jsonb)));
     if cardinality(chosen_spaces)=0 or booking.hold_until<=now() or exists(select 1 from public.app_records where id=any(chosen_spaces) and
         (kind<>'space' or location_id is distinct from booking.location_id or status<>'active')) then applied:='needs_review';
     else
       begin
+        perform public.app_validate_venue_rooms(booking.id,booking.location_id,chosen_spaces,coalesce((event_data->>'guests')::integer,0));
+        if agreed_name is not null then
+          insert into public.app_proposal_acceptances(record_id,audience,reviewed_version,digest,snapshot,signed_name)
+            values(booking.id,public.app_guest_audience(booking.id),booking.version,proposal->>'digest',proposal->'snapshot',agreed_name);
+        end if;
         perform public.app_save_record(null,target||jsonb_build_object('data',event_data),chosen_spaces,
           p_event=>jsonb_build_object('origin','signed_agreement','agreement',item.id));
       exception when raise_exception or check_violation then
         get stacked diagnostics failure=message_text;
-        if failure !~ '^(CAPACITY|SCHEDULE|HOLD_EXPIRED):' and sqlstate<>'23514' then raise; end if;
+        if failure !~ '^(CAPACITY|SCHEDULE|HOLD_EXPIRED|STALE):' and sqlstate<>'23514' then raise; end if;
         applied:='needs_review';
       end;
     end if;
@@ -194,8 +216,10 @@ begin
     'summary',document.snapshot->>'summary','kind',document.snapshot->>'type','digest',document.digest,
     'number',item.data->>'document_number','role',invitation.signer_role,'signed',invitation.signed_name,
     'declined',invitation.declined_at is not null,'application',item.data->>'application_status',
+    'proposal',case when jsonb_typeof(document.snapshot->'proposal')='object' then
+      (document.snapshot->'proposal'->'snapshot')-'space_ids'-'menu_ids'-'package_id'-'venue_id' else null end,
     'schedule',jsonb_build_object('start',document.snapshot->'target'->'starts_at','end',document.snapshot->'target'->'ends_at',
-      'zone',document.snapshot->'target'->'timezone','rooms',document.snapshot->'rooms'));
+      'zone',document.snapshot->'target'->'timezone','rooms',document.snapshot->'rooms','venue',document.snapshot->'venue'));
 end;
 $$;
 revoke all on function public.app_view_agreement(text) from public,anon,authenticated;

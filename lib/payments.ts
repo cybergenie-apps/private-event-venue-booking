@@ -169,7 +169,7 @@ export async function completeDemoPayment(input: {payment:string;id?:string;toke
   return {result:await handleStripeWebhook(raw,signature,input.token)};
 }
 
-type RefundRequest={id:string;amount:number;base_refunded:number;provider_intent:string;status:"pending"|"requested"|"settled"|"failed"};
+type RefundRequest={id:string;amount:number;base_refunded:number;provider_intent:string;needs_lookup:boolean;status:"pending"|"requested"|"settled"|"failed"};
 export async function refundPayment(record:AppRecord,paymentId:string,requestId:string,requested:number|undefined,profile:Profile) {
   assertManager(profile);
   assertReader(profile,record);
@@ -180,23 +180,46 @@ export async function refundPayment(record:AppRecord,paymentId:string,requestId:
     p_actor:profile.id,p_record:record.id,p_payment:paymentId,p_key:requestId,p_requested:requested??null,
   })) as RefundRequest|RefundRequest[]);
   if (operation.status!=="pending") return {status:operation.status};
+  const report=async(provider:string,status:string)=>{
+    const result=must(await db.rpc("app_record_refund_result",{p_key:operation.id,p_provider:provider,
+      p_intent:operation.provider_intent,p_amount:operation.amount,p_status:status}));
+    if (result==="unmatched") throw new AppError("The refund needs reconciliation.",409,"PAYMENT");
+    return {status:result};
+  };
   if (mode==="demo") {
-    const raw=JSON.stringify({id:"evt_refund_"+operation.id,type:"charge.refunded",
-      data:{object:{amount_refunded:operation.base_refunded+operation.amount,currency:"usd",payment_intent:operation.provider_intent}}});
-    const signature=stripeClient().webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret()});
-    await handleStripeWebhook(raw,signature);
-    const stored=first(must(await db.from("app_refund_requests").select("status").eq("id",operation.id).single()));
-    if (stored.status!=="settled") throw new AppError("The refund needs reconciliation.",409,"PAYMENT");
-    return {status:stored.status};
+    const eventId="evt_refund_"+operation.id;
+    if (operation.needs_lookup) {
+      const past=must(await db.from("app_provider_events").select("id").eq("provider","stripe").eq("id",eventId).maybeSingle());
+      if (!past) throw new AppError("The refund needs reconciliation.",409,"PAYMENT");
+    } else {
+      const raw=JSON.stringify({id:eventId,type:"charge.refunded",
+        data:{object:{amount_refunded:operation.base_refunded+operation.amount,currency:"usd",payment_intent:operation.provider_intent}}});
+      const signature=stripeClient().webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret()});
+      await handleStripeWebhook(raw,signature);
+    }
+    return report("re_demo_"+operation.id,"succeeded");
   }
-  const refund=await stripeClient().refunds.create({payment_intent:operation.provider_intent,amount:operation.amount,
+  const stripe=stripeClient();
+  if (operation.needs_lookup) {
+    const refunds=await stripe.refunds.list({payment_intent:operation.provider_intent,limit:100}).catch(()=>{
+      throw new AppError("Stripe could not confirm the previous refund. Retry the status check.",502,"PROVIDER");
+    });
+    const prior=refunds.data.find(refund=>refund.metadata?.refund_request===operation.id && refund.amount===operation.amount);
+    if (!prior) throw new AppError("The earlier refund needs provider reconciliation. Contact the venue manager.",409,"PAYMENT");
+    return report(prior.id,prior.status??"pending");
+  }
+  const refund=await stripe.refunds.create({payment_intent:operation.provider_intent,amount:operation.amount,
     metadata:{refund_request:operation.id}},{idempotencyKey:"cybergenie-refund-"+operation.id}).catch(()=>{
     throw new AppError("Stripe could not confirm the refund. Retry this same request.",502,"PROVIDER");
   });
-  const result=must(await db.rpc("app_record_refund_result",{p_key:operation.id,p_provider:refund.id,
-    p_intent:operation.provider_intent,p_amount:operation.amount,p_status:refund.status??"pending"}));
-  if (result==="unmatched") throw new AppError("The refund needs reconciliation.",409,"PAYMENT");
-  return {status:result};
+  return report(refund.id,refund.status??"pending");
+}
+
+export async function acknowledgeRefund(record:AppRecord,payment:string,request:string,profile:Profile) {
+  assertManager(profile);
+  assertReader(profile,record);
+  must(await admin().rpc("app_ack_refund",{p_actor:profile.id,p_record:record.id,p_payment:payment,p_key:request}));
+  return {status:"acknowledged"};
 }
 
 

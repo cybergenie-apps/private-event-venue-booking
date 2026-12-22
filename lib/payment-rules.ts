@@ -32,7 +32,7 @@ export function bookingInvoiceTotals(event:AppRecord,invoices:AppRecord[]) {
 
 export function venueInvoiceCheckoutAllowed(invoice:AppRecord,parent:AppRecord|undefined,now=Date.now()) {
   if (invoice.kind!=="invoice" || !invoice.parent_id) return true;
-  if (!parent || parent.kind!=="event" || parent.id!==invoice.parent_id || parent.customer_id!==invoice.customer_id) return false;
+  if (!parent || parent.kind!=="event" || parent.id!==invoice.parent_id || parent.customer_id!==invoice.customer_id || parent.location_id!==invoice.location_id) return false;
   return invoice.data.invoice_stage!=="deposit" || ["accepted","confirmed","completed"].includes(parent.status) &&
     (!parent.hold_until || Date.parse(parent.hold_until)>now);
 }

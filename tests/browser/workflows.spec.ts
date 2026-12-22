@@ -8,7 +8,7 @@ import { weeklyOccurrences } from "../../lib/weekly-occurrences";
 
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
   ids:Record<string,string>;vendor:string;ownerEmail:string;vendorEmail:string;guestEmail:string;
-  otherEmail:string;password:string;unusedAt:string;unusedEnd:string;
+  otherEmail:string;scopedEmail:string;password:string;unusedAt:string;unusedEnd:string;
 };
 const zone = "America/Los_Angeles";
 const dialog = (page:Page) => page.getByRole("dialog");
@@ -711,7 +711,7 @@ testWithGuest("package holds require the invited email and preserve returning co
   expect(code).toBeTruthy();
   await guest.getByLabel("Email verification code",{exact:true}).fill(code==="000000"?"111111":"000000");
   await guest.getByRole("button",{name:"Verify and hold package"}).click();
-  await expect(guest.getByRole("alert")).toContainText("incorrect or expired");
+  await expect(guest.getByRole("alert").filter({hasText:"incorrect or expired"})).toBeVisible();
   await guest.getByLabel("Email verification code",{exact:true}).fill(code!);
   await guest.getByRole("button",{name:"Verify and hold package"}).click();
   await expect(guest).toHaveURL(/\/portal\//);
@@ -723,6 +723,23 @@ testWithGuest("package holds require the invited email and preserve returning co
   const person=first(must(await db.from("app_records").select("data").eq("id",contactId).single()));
   expect(person.data.phone).toBe("+14155550181");
   expect(must(await db.from("app_allocations").select("record_id").eq("record_id",booking.record_id))).toHaveLength(1);
+  const nextStart=new Date(Date.parse(start)+86400000).toISOString();
+  const nextEnd=new Date(Date.parse(end)+86400000).toISOString();
+  const requests=Array.from({length:2},()=>({requestId:randomUUID(),mode:"package",offer:fixture.ids.offer,name:"Capacity fixture",
+    email:uniqueEmail("capacity"),data:{starts_at:nextStart,ends_at:nextEnd,guests:10}}));
+  for(const input of requests) {
+    const issued=await guest.request.post("/api/intake",{data:input});
+    expect(await issued.json()).toMatchObject({verification:"required"});
+  }
+  const verified=await Promise.all(requests.map(async input=>{
+    const job=first(must(await db.from("app_messages").select("body").eq("challenge_id",input.requestId).single()));
+    return {...input,verificationCode:job.body.match(/\b\d{6}\b/)![0]};
+  }));
+  const outcomes=await Promise.all(verified.map(input=>guest.request.post("/api/intake",{data:input})));
+  expect(outcomes.filter(response=>response.ok())).toHaveLength(1);
+  expect(outcomes.filter(response=>response.status()===409)).toHaveLength(1);
+  expect(must(await db.from("app_intake").select("record_id").in("id",requests.map(input=>input.requestId)))).toHaveLength(1);
+
 });
 
 testWithGuest("signed-out workspace links recover the authorized record and logout can be retried",async ({guest})=>{
@@ -738,7 +755,7 @@ testWithGuest("signed-out workspace links recover the authorized record and logo
   expect(external.status()).toBe(400);
   await guest.route("**/api/auth",route=>route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Sign-out unavailable"})}));
   await guest.getByRole("button",{name:"Sign out",exact:true}).click();
-  await expect(guest.getByRole("alert")).toContainText("retry");
+  await expect(guest.getByRole("alert").filter({hasText:"retry"})).toBeVisible();
   await expect(guest).toHaveURL(/\/workspace/);
   await guest.unroute("**/api/auth");
   await guest.getByRole("button",{name:"Sign out",exact:true}).click();
@@ -755,7 +772,7 @@ testWithGuest("catalog failure recovers while package dates and capacity remain 
     return route.continue();
   });
   await guest.goto("/request?mode=package&offer="+fixture.ids.offer);
-  await expect(guest.getByRole("alert")).toContainText("Availability temporarily unavailable");
+  await expect(guest.getByRole("alert").filter({hasText:"Availability temporarily unavailable"})).toBeVisible();
   await guest.getByRole("button",{name:"Retry availability"}).click();
   await expect(guest.getByRole("radio",{name:/Supper Club Package/})).toBeChecked();
   await expect(guest.getByLabel("Starts at",{exact:true})).toHaveAttribute("required","");
@@ -795,4 +812,76 @@ test("default installation excludes private and utility routes from search and p
   await page.getByRole("button",{name:"Reserve a package",exact:true}).click();
   await expect(page.getByRole("radio",{name:/Supper Club Package/})).toBeVisible();
   expect(csp).toEqual([]);
+});
+
+testWithGuest("scoped staff can confirm a venue inquiry and guest links follow the current audience",async ({page,guest})=>{
+  const {admin,must,first}=await import("../../lib/database");
+  const db=admin();
+  const roomId=randomUUID();
+  must(await db.from("app_records").insert({id:roomId,kind:"space",title:"Synthetic scoped room",status:"active",location_id:fixture.ids.site,
+    data:{capacity:1,guest_capacity:25,public:true}}));
+  const inquiry=await guest.request.post("/api/intake",{data:{requestId:randomUUID(),mode:"inquiry",name:"Scoped intake fixture",
+    email:uniqueEmail("scoped"),data:{requested_spaces:[roomId],guests:10}}});
+  expect(inquiry.ok(),await inquiry.text()).toBeTruthy();
+  const saved=await inquiry.json();
+  await signIn(page,fixture.scopedEmail);
+  const workspace=(await (await page.request.get("/api/workspace")).json()).records as AppRecord[];
+  const record=workspace.find(item=>item.id===saved.id)!;
+  const person=workspace.find(item=>item.id===record.customer_id)!;
+  expect(person.location_id).toBe(fixture.ids.site);
+  const confirmed=await page.request.post("/api/record",{data:{id:person.id,kind:person.kind,title:person.title,
+    version:person.version,data:{confirm_identity:true}}});
+  expect(confirmed.ok(),await confirmed.text()).toBeTruthy();
+  const denied=await page.request.post("/api/share",{data:{id:fixture.ids.otherRecord}});
+  expect(denied.status()).toBe(404);
+  const share=await page.request.post("/api/share",{data:{id:record.id}});
+  expect(share.ok(),await share.text()).toBeTruthy();
+  const oldToken=(await share.json()).url.split("/").at(-1);
+  expect((await guest.request.get("/api/portal?token="+oldToken)).ok()).toBeTruthy();
+  const nextContact=first(must(await db.from("app_records").insert({kind:"customer",title:"Synthetic reassigned contact",status:"active",
+    location_id:fixture.ids.site,data:{email:uniqueEmail("new-customer"),location:fixture.ids.site}}).select("*").single()));
+  const changed=await page.request.post("/api/record",{data:{id:record.id,kind:record.kind,title:record.title,
+    version:record.version,data:{customer:nextContact.id}}});
+  expect(changed.ok(),await changed.text()).toBeTruthy();
+  expect((await guest.request.get("/api/portal?token="+oldToken)).status()).toBe(404);
+  const current=await page.request.post("/api/share",{data:{id:record.id}});
+  expect(current.ok(),await current.text()).toBeTruthy();
+  const newToken=(await current.json()).url.split("/").at(-1);
+  expect((await guest.request.get("/api/portal?token="+newToken)).ok()).toBeTruthy();
+});
+
+test("refund acknowledgement survives a lost reply and a page reload",async ({page})=>{
+  await signIn(page);
+  const invoiceResponse=await page.request.post("/api/venue/invoices",{data:{event:fixture.ids.primary,request:randomUUID(),stage:"extra",
+    amount:"100",description:"Synthetic refund recovery",due:new Date().toISOString().slice(0,10),scheduled:false}});
+  expect(invoiceResponse.ok(),await invoiceResponse.text()).toBeTruthy();
+  const invoice=await invoiceResponse.json() as AppRecord;
+  const started=await page.request.post("/api/payments/start",{data:{id:invoice.id,purpose:"invoice"}});
+  expect(started.ok(),await started.text()).toBeTruthy();
+  const payment=(await started.json()).payment;
+  const collected=await page.request.post("/api/payments/demo",{data:{id:invoice.id,payment}});
+  expect(collected.ok(),await collected.text()).toBeTruthy();
+  await page.goto("/workspace?record="+invoice.id);
+  await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+  await dialog(page).getByRole("button",{name:"Refund",exact:true}).click();
+  const amount=dialog(page).getByLabel("Refund amount (blank for remaining)");
+  await amount.fill("101");
+  expect(await amount.evaluate((input:HTMLInputElement)=>input.checkValidity())).toBe(false);
+  await amount.fill("25");
+  await page.route("**/api/payments/refund",async route=>{
+    await route.fetch();
+    await route.abort("failed");
+  });
+  await dialog(page).getByRole("button",{name:"Confirm refund",exact:true}).click();
+  await expect(dialog(page).locator(".notice.error")).toBeVisible();
+  await page.unroute("**/api/payments/refund");
+  await page.reload();
+  await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+  await dialog(page).getByRole("button",{name:"Review refund",exact:true}).click();
+  await expect(dialog(page).getByText("Refund recorded.",{exact:true})).toBeVisible();
+  await dialog(page).getByRole("button",{name:"Acknowledge refund status",exact:true}).click();
+  await expect(dialog(page).getByText("Refund status acknowledged.",{exact:true})).toBeVisible();
+  const details=await (await page.request.get("/api/record?id="+invoice.id)).json();
+  expect(details.payments[0].refunded).toBe(2500);
+  expect(details.payments[0].refund_request).toBeUndefined();
 });

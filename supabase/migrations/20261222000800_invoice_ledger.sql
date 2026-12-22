@@ -1,6 +1,11 @@
 alter table public.app_payments add column audience jsonb,
-  add column received_amount integer check(received_amount>=0);
-update public.app_payments set received_amount=amount where paid_at is not null and status in ('paid','refunded');
+  add column received_amount integer check(received_amount>=0),
+  add column received_currency text,
+  add column review_required boolean not null default false;
+alter table public.app_payments drop constraint app_payments_check;
+alter table public.app_payments add constraint app_payments_refunded_check
+  check(refunded>=0 and refunded<=greatest(amount,coalesce(received_amount,amount)));
+update public.app_payments set received_amount=amount,received_currency=currency where paid_at is not null and status in ('paid','refunded');
 update public.app_payments p set received_amount=(e.detail->>'received')::integer
   from public.app_events e where p.status='issue' and e.type='payment_needs_review' and e.detail->>'payment'=p.id::text
     and e.detail->>'received' ~ '^[0-9]+$';
@@ -37,7 +42,7 @@ $$;
 create function public.app_invoice_checkout_ready(p_record uuid) returns boolean
 language sql stable set search_path=public,pg_catalog as $$
   select coalesce((select item.kind<>'invoice' or item.parent_id is null or (
-    booking.kind='event' and booking.customer_id=item.customer_id and
+    booking.kind='event' and booking.customer_id=item.customer_id and booking.location_id is not distinct from item.location_id and
     (item.data->>'invoice_stage' is distinct from 'deposit' or
       (booking.status in ('accepted','confirmed','completed') and (booking.hold_until is null or booking.hold_until>now()))))
     from public.app_records item left join public.app_records booking on booking.id=item.parent_id where item.id=p_record),false);
@@ -55,7 +60,7 @@ begin
   select * into item from public.app_records where id=p_record and kind='invoice' for update;
   if item.id is null then return null; end if;
   select coalesce(sum(amount-refunded) filter (where status in ('paid','refunded')),0)::integer,
-    coalesce(bool_or(status='issue'),false) into posted,review from public.app_payments where record_id=item.id;
+    coalesce(bool_or(status='issue' or review_required),false) into posted,review from public.app_payments where record_id=item.id;
   due:=(item.data->>'due_on')::date;
   next_status:=case when item.status in ('open','overdue','paid') then
     case when item.amount_cents>0 and posted>=item.amount_cents then 'paid'
@@ -120,7 +125,7 @@ begin
     end if;
     return result;
   end if;
-  if exists (select 1 from public.app_payments where record_id = p_record and purpose = p_purpose and status = 'issue') then
+  if exists (select 1 from public.app_payments where record_id = p_record and purpose = p_purpose and (status = 'issue' or review_required)) then
     raise exception 'PAYMENT: This charge has already been collected or needs reconciliation.';
   end if;
   insert into public.app_payments (record_id,purpose,amount,currency,period,target_status,audience)
@@ -163,13 +168,22 @@ begin
   item:=public.app_lock_billing_record(pay.record_id);
   select * into pay from public.app_payments where id = p_payment for update;
   if p_category = 'refund' then
-    if pay.provider_intent is distinct from p_intent or pay.currency is distinct from p_currency then return 'unmatched'; end if;
+    if pay.provider_intent is distinct from p_intent then return 'unmatched'; end if;
+    if coalesce(pay.received_currency,pay.currency) is distinct from p_currency or
+      p_amount>coalesce(pay.received_amount,pay.amount) then
+      update public.app_payments set review_required=true where id=pay.id;
+      if item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
+      else update public.app_records set data=data||jsonb_build_object('payment_status','needs_review'),
+        version=version+1,updated_at=now() where id=item.id; end if;
+      insert into public.app_events(record_id,type,detail) values(item.id,'payment_needs_review',
+        jsonb_build_object('payment',pay.id,'reported_refund',p_amount,'currency',p_currency));
+      return 'needs_review';
+    end if;
     if pay.paid_at is null then
       perform public.app_remember_stripe_refund(p_intent,p_amount,p_currency);
       return 'pending';
     end if;
-    if p_amount < pay.refunded or p_amount > pay.amount then return 'unmatched'; end if;
-    if p_amount=pay.refunded then return 'already_processed'; end if;
+    if p_amount<=pay.refunded then return 'already_processed'; end if;
     update public.app_payments set refunded=p_amount,
       status=case when p_amount=amount and coalesce(received_amount,amount)=amount then 'refunded' else status end where id=pay.id;
     if item.kind='invoice' then
@@ -217,7 +231,7 @@ begin
   if p_intent is not null then
     select * into pending from public.app_pending_stripe_refunds where intent=p_intent;
     if pending.intent is not null then
-      if pending.currency=p_currency and pending.amount<=p_amount and pending.amount<=pay.amount then
+      if pending.currency=p_currency and pending.amount<=p_amount then
         refunded_cents:=pending.amount;
       else needs_review:=true; end if;
     end if;
@@ -229,7 +243,7 @@ begin
   if needs_review or pay.status='void' or p_amount is distinct from pay.amount or p_currency is distinct from pay.currency or
     item.status in ('cancelled','archived','expired','refunded','void','declined','ended') or item.hold_until <= clock_timestamp() then
     update public.app_payments set status='issue',provider_intent=p_intent,refunded=refunded_cents,
-      provider_subscription=p_subscription,paid_at=now(),received_amount=greatest(0,p_amount) where id=pay.id;
+      provider_subscription=p_subscription,paid_at=now(),received_amount=greatest(0,p_amount),received_currency=p_currency where id=pay.id;
     if item.kind='invoice' then perform public.app_reconcile_invoice(item.id);
     else update public.app_records set data = data || jsonb_build_object('payment_status','needs_review'),
       version=version+1,updated_at=now() where id=item.id; end if;
@@ -241,7 +255,7 @@ begin
     return 'needs_review';
   end if;
   update public.app_payments set status=case when refunded_cents=amount then 'refunded' else 'paid' end,
-    provider_intent=p_intent,provider_subscription=p_subscription,paid_at=now(),received_amount=p_amount,refunded=refunded_cents
+    provider_intent=p_intent,provider_subscription=p_subscription,paid_at=now(),received_amount=p_amount,received_currency=p_currency,refunded=refunded_cents
     where id=pay.id;
   if pending.intent is not null then
     delete from public.app_pending_stripe_refunds where intent=p_intent;
@@ -297,7 +311,7 @@ begin
   if p_tender not in ('cash','check','bank','other') or p_amount is null or p_amount<=0 then
     raise exception 'PAYMENT: Enter a positive amount and choose a tender.';
   end if;
-  if exists (select 1 from public.app_payments where record_id=item.id and status in ('open','issue')) then
+  if exists (select 1 from public.app_payments where record_id=item.id and (status in ('open','issue') or review_required)) then
     raise exception 'PAYMENT: Finish or expire the active online checkout before recording an offline payment.';
   end if;
   select coalesce(sum(amount-refunded),0)::integer into paid_total from public.app_payments
@@ -342,7 +356,7 @@ begin
     raise exception 'PAYMENT: This offline receipt is unavailable.';
   end if;
   if payment.status='refunded' then return item; end if;
-  if exists (select 1 from public.app_payments where record_id=item.id and status in ('open','issue')) then
+  if exists (select 1 from public.app_payments where record_id=item.id and (status in ('open','issue') or review_required)) then
     raise exception 'PAYMENT: Finish or expire the active online checkout before reversing an offline payment.';
   end if;
   update public.app_payments set status='refunded',refunded=amount where id=payment.id;

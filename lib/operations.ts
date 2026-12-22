@@ -28,16 +28,22 @@ export async function recordDetails(profile:Profile,id:string) {
   let eventQuery = db.from("app_events").select("id,actor_id,type,detail,created_at").eq("record_id",id);
   if (profile.role === "vendor") eventQuery = eventQuery.in("type",["created","status_changed","updated"]);
   const events = must(await eventQuery.order("id",{ascending:false}).limit(30)) as EventRow[];
-  if (profile.role === "vendor") return {files,events,messages:[],payments:[]};
-  const [messageResult,paymentResult,creditResult,batchResult] = await Promise.all([
-    db.from("app_messages").select("*").eq("record_id",id).eq("private_message",false).order("created_at",{ascending:false}).limit(20),
+  if (profile.role === "vendor") return {files,events:events.map(event=>({...event,detail:{from:event.detail.from,to:event.detail.to}})),messages:[],payments:[]};
+  const [messageResult,paymentResult,creditResult,batchResult,refundResult] = await Promise.all([
+    db.from("app_messages").select("id,record_id,channel,recipient,subject,body,status,due_at,leased_at,provider_id,last_error,attempts,expected_hold,invoice_due").eq("record_id",id).eq("private_message",false).order("created_at",{ascending:false}).limit(20),
     db.from("app_payments").select("*").eq("record_id",id).order("created_at",{ascending:false}).limit(20),
     db.from("app_credit_uses").select("pass_id").eq("pass_id",id).eq("cycle",row.data.credit_cycle ?? 0),
     db.from("app_venue_receipt_items").select("payment_id,receipt_id").eq("invoice_id",id),
+    db.from("app_refund_requests").select("id,payment_id,requested_amount,amount,status").eq("record_id",id).is("acknowledged_at",null),
   ]);
   const batches=new Map((must(batchResult)??[]).map(item=>[item.payment_id,item.receipt_id]));
-  const payments=(must(paymentResult) as Charge[]).map(payment=>({...payment,batch_receipt_id:batches.get(payment.id)}));
-  return {files,events,messages:must(messageResult) as MessageRow[],
+  const refunds=new Map((must(refundResult)??[]).map(request=>[request.payment_id,request]));
+  const payments=(must(paymentResult) as Charge[]).map(payment=>({...payment,batch_receipt_id:batches.get(payment.id),refund_request:refunds.get(payment.id)}));
+  const agreementHistory=row.kind==="agreement"?{
+    document:must(await db.from("app_agreement_documents").select("digest,snapshot,issued_at").eq("agreement_id",row.id).maybeSingle()),
+    signers:must(await db.from("app_venue_signers").select("signer_role,signed_name,signed_at,declined_at").eq("agreement_id",row.id)),
+  }:undefined;
+  return {files,events,agreementHistory,messages:must(messageResult) as MessageRow[],
     payments,creditsUsed:(must(creditResult) as unknown[]).length};
 }
 

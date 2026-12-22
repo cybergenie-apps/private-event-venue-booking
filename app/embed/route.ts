@@ -76,7 +76,7 @@ export async function GET(request:Request) {
     '<title>'+html(location.title)+' booking</title><style>'+
     'body{font:15px/1.45 system-ui,sans-serif;color:#172923;margin:0}main{padding:16px}h1{font-size:21px;margin:0}p{margin:.25rem 0;color:#52665e}'+
     'ul{list-style:none;padding:0}li{display:flex;align-items:center;justify-content:space-between;gap:1rem;border-bottom:1px solid #dce6e1;padding:10px 0}'+
-     'form{display:grid;gap:.55rem;margin:.8rem 0;max-width:420px}label{display:block}input,button{font:inherit}'+
+     'form{display:grid;gap:.55rem;margin:.8rem 0;max-width:420px}label{display:block}input,button{font:inherit;font-size:16px}'+
     'a{font-weight:650;color:'+accent+'}a:focus-visible{outline:2px solid '+accent+';outline-offset:3px}</style>'+
     '<main><h1>'+html(location.title)+'</h1>'+searchForm+'<h2>Published packages</h2><ul>'+content+'</ul><a href="'+html(site+"/request") +
     '" target="_top">Open full booking page</a></main></html>',

@@ -240,13 +240,17 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   }
   const reviewed = row.kind==="event" && row.status==="proposed" && !expired
     ? must(await db.rpc("app_proposal_review",{p_record:row.id,p_version:row.version})) as
-      {version:number;digest:string;snapshot:{data:RecordData}} : null;
+      {version:number;digest:string;snapshot:{data:RecordData;venue:string|null}} : null;
   if (reviewed) data=reviewed.snapshot.data;
   data.timezone = row.data.timezone ?? null;
   data.payment_status = row.data.payment_status ?? null;
   const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
     .select("id,title,kind,status,amount_cents,data,customer_id,parent_id").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
     .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
+  const signature=row.kind==="event" && ["accepted","confirmed","completed"].includes(row.status)
+    ? must(await db.rpc("app_current_proposal_signer",{p_record:row.id})) as string|null : null;
+  const venueName=reviewed?.snapshot.venue??(row.location_id?await recordById(db,row.location_id)
+    .then(location=>location.kind==="location"?location.title:null).catch(()=>null):null);
   const totals=row.kind==="event"?bookingInvoiceTotals(row,invoices):null;
   const parent=row.kind==="invoice" && row.parent_id ? await recordById(db,row.parent_id).catch(()=>undefined) : undefined;
   const eligible=venueInvoiceCheckoutAllowed(row,parent);
@@ -259,7 +263,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
     id:row.id,kind:row.kind,title:row.title,status:expired ? "expired" : row.status,amount_cents:row.amount_cents,
     paid_cents:totals?.paid??numberValue(row.data.paid_cents),hold_until:row.hold_until,starts_at:row.starts_at,ends_at:row.ends_at,data,
-    signature:stringValue(row.data.signed_name) || undefined,
+    signature:signature||undefined,venueName:venueName||undefined,
     canAccept:!expired && entity.guestAccept?.from === row.status &&
       (!row.data.valid_until || stringValue(row.data.valid_until) >= new Date().toISOString().slice(0,10)),
     canCancel:!expired && !!entity.guestCancel?.includes(row.status),

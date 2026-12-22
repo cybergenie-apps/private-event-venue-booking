@@ -5,7 +5,7 @@ import Link from "next/link";
 import { definition } from "@/lib/definition";
 import type { AppDefinition, PaymentPurpose, PortalView } from "@/lib/model";
 import { stringValue } from "@/lib/model";
-import { displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, sendFile, Status } from "./ui";
+import { displayContractDate, displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, sendFile, Status } from "./ui";
 
 const app:AppDefinition = definition;
 type PortalCommand = "accept" | "waiver" | "message" | "cancel";
@@ -107,8 +107,9 @@ export function PublicPortal({token}:{token:string}) {
         <div className="section-heading">
           <div><span className="eyebrow">{entity.label}</span><h1>{record.title}</h1></div><Status value={record.status}/>
         </div>
-        {record.starts_at ? <div className="portal-date"><Glyph name="calendar"/> {displayDate(record.starts_at,zone)}
-          {record.ends_at ? " – " + displayDate(record.ends_at,zone) : ""}</div> : null}
+        {record.venueName?<p className="muted">{record.venueName}</p>:null}
+        {record.starts_at ? <div className="portal-date"><Glyph name="calendar"/> {displayContractDate(record.starts_at,zone)}
+          {record.ends_at ? " – " + displayContractDate(record.ends_at,zone) : ""} ({zone})</div> : null}
         {record.hold_until && record.status !== "expired" ? <p className="muted">Hold expires {displayDate(record.hold_until,zone)}.</p> : null}
         <dl className="read-grid">
           {entity.fields.filter((field) => field.type !== "lines" && !["starts_at","ends_at"].includes(field.key) &&

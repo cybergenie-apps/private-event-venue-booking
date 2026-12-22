@@ -4,8 +4,10 @@ import { Glyph } from "@/components/ui";
 import { publicPageMetadata } from "@/lib/site-visibility";
 import { definition } from "@/lib/definition";
 
-export const metadata=publicPageMetadata("Private event bookings | Venue Booking",
-  "Request a private event, explore venue packages, and arrange a room and date for your group.","/");
+export function generateMetadata() {
+  return publicPageMetadata("Private event bookings | Venue Booking",
+    "Request a private event, explore venue packages, and arrange a room and date for your group.","/");
+}
 
 export default function Home() {
   return <>

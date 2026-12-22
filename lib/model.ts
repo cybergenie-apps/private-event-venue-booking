@@ -84,6 +84,8 @@ export type Charge = {
   refunded: number;
   batch_receipt_id?:string;
   received_amount?:number|null;
+  review_required?:boolean;
+  refund_request?:{id:string;requested_amount:number|null;amount:number;status:string};
   tender?: "stripe"|"cash"|"check"|"bank"|"other";
   reference?: string | null;
   created_at: string;
@@ -221,6 +223,7 @@ export type PortalView = {
   canMessage: boolean;
   canWaive: boolean;
   signature?: string;
+  venueName?:string;
   payments: { purpose: PaymentPurpose; label: string; amount: number }[];
 };
 

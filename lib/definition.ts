@@ -67,7 +67,7 @@ export const definition: AppDefinition = {
     {key:"task",label:"Event task",plural:"Event tasks",description:"Track handoffs, deadlines, setup, and event-day work.",
       section:"operations",icon:"list",states:["open","in_progress","done","archived"],parent:"event",
       fields:[ref("event","Event","event",true),location,assignee,time("starts_at","Due at"),select("priority","Priority",["Normal","High"],"Normal"),note("notes","Instructions")]},
-    {...contact("Contact","Contacts"),fields:[...contact("Contact","Contacts").fields,
+    {...contact("Contact","Contacts"),fields:[...contact("Contact","Contacts").fields,location,
       toggle("confirm_identity","I confirmed this contact’s identity and email"),
       toggle("confirm_sms","I confirmed this mobile number and its transactional text consent")]},
     {key:"space",label:"Space",plural:"Spaces",description:"List rooms and event spaces for availability and bookings.",

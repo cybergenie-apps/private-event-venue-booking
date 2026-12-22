@@ -154,6 +154,16 @@ export async function prepareRecord(
   if (profileLocation && !previous && entity.fields.some((field) => field.key === "location") && !input.data?.location) {
     input.data = {...input.data, location:profileLocation};
   }
+  if (entity.key==="event" && !referenceId(input.data?.location??previous?.data.location)) {
+    const selected=valueArray(input.data?.spaces??previous?.data.spaces);
+    if (selected.length) {
+      const rooms=must(await db.from("app_records").select("id,location_id").eq("kind","space").in("id",selected))??[];
+      const locations=new Set(rooms.map(room=>room.location_id));
+      if (rooms.length===selected.length && locations.size===1 && rooms[0].location_id) {
+        input.data={...input.data,location:rooms[0].location_id};
+      }
+    }
+  }
   const zone = await timezoneFor(db,entity,input,previous);
   const data = normalizeDraft(entity,input,zone,previous);
   if (entity.key==="customer") confirmContactDetails(data,previous?.data,profile);
@@ -174,7 +184,7 @@ export async function prepareRecord(
   const parentId = entity.parent ? referenceId(data[entity.parent]) : null;
   const parent = parentId ? references.get(parentId) : undefined;
   const location = occurrence?.location_id ?? referenceId(data.location) ?? parent?.location_id ??
-    (profileLocation || null);
+    (entity.key==="customer" && draft.data?.location===undefined?previous?.location_id:null) ?? (profileLocation || null);
   const customer = entity.key === "task" ? null :
     referenceId(data.customer) ?? parent?.customer_id ?? (entity.key === "customer" ? null : previous?.customer_id ?? null);
   if (profileLocation && location !== profileLocation && previous?.id !== profileLocation) {
@@ -288,6 +298,9 @@ export async function prepareRecord(
     throw new AppError("Choose a future time.");
   }
   if (entity.key === "event" && resources.length) {
+    if (!location || resources.some(id=>references.get(id)?.location_id!==location)) {
+      throw new AppError("Choose rooms at the event’s venue.");
+    }
     const leaves=resources.flatMap(id=>{
       const room=references.get(id);
       return room?roomSections(room):[];
@@ -321,6 +334,9 @@ export async function prepareRecord(
   if (entity.key === "enrollment" && occurrence && !data.pass && numberValue(data.amount) === 0) amount = occurrence.amount_cents;
   if (numberValue(data.deposit) > amount) throw new AppError("The deposit cannot exceed the total.");
 
+  if (previous?.data.signed_name && draft.data?.customer!==undefined && customer!==previous.customer_id) {
+    throw new AppError("Create a revised event for a different customer. The signed booking belongs to its original party.",409,"SIGNATURE");
+  }
   if (previous?.data.signed_name &&
     ["amount","line_items","tax_percent","fees","discount","deposit","contract","notes","starts_at","ends_at","guests","spaces","menus","package"]
       .some((key) => JSON.stringify(data[key]) !== JSON.stringify(previous.data[key]))) {
@@ -362,7 +378,7 @@ export async function saveRecord(draft: RecordDraft, profile: Profile) {
 }
 
 export async function assertCustomerRecord(db:AdminClient,profile:Profile,row:AppRecord) {
-  if (profile.role!=="customer" || row.kind==="customer" && row.id===profile.customer_id) return;
+  if (profile.role!=="customer" || row.kind==="customer" && row.id===profile.customer_id && row.status==="active") return;
   const scope=must(await db.rpc("app_guest_audience",{p_record:row.id}));
   if (!scope || scope.customer!==profile.customer_id) throw new AppError("This record could not be found.",404,"NOT_FOUND");
 }
@@ -371,19 +387,15 @@ export async function listWorkspace(profile: Profile) {
   const db = admin();
   let query = db.from("app_records").select("*").order("created_at",{ascending:false}).limit(1000);
   if (profile.role === "vendor") query = query.eq("assignee_id",profile.id);
-  if (profile.role === "customer") {
+  if (profile.role==="customer") {
     if (!profile.customer_id) return [];
-    query = query.in("kind",["customer","inquiry","event","invoice"]).or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
+    return (must(await db.rpc("app_customer_workspace",{p_customer:profile.customer_id})) as AppRecord[])
+      .map(row=>visibleRecord(profile,row));
   }
   if (profile.role === "staff" && profile.location_id) {
     query = query.or("location_id.eq." + profile.location_id + ",id.eq." + profile.location_id);
   }
-  let rows = must(await query) as AppRecord[];
-  if (profile.role==="customer") {
-    const eventIds=new Set(rows.filter(row=>row.kind==="event").map(row=>row.id));
-    rows=rows.filter(row=>row.kind!=="invoice" || !!row.parent_id && eventIds.has(row.parent_id) &&
-      ["open","overdue","paid"].includes(row.status));
-  }
+  const rows=must(await query) as AppRecord[];
   return rows.map((row) => visibleRecord(profile,row));
 }
 

@@ -211,6 +211,10 @@ try {
     await issue(2,revised,corrected);
     const pending=first(must(await db.from("app_venue_signers").select("email").eq("agreement_id",agreement).single()));
     assert.equal(pending.email,revised);
+    assert.equal(must(await db.rpc("app_venue_signing_code",{p_token:corrected,p_proof:"fixture",p_text:"Synthetic code"})),"queued");
+    const message=first(must(await db.from("app_messages").select("recipient").eq("record_id",agreement)
+      .eq("subject","Agreement verification code").single()));
+    assert.equal(message.recipient,revised);
     const next=randomUUID();
     must(await grant(booking,next));
     must(await db.from("app_records").update({customer_id:b}).eq("id",booking));
@@ -223,9 +227,8 @@ try {
   } finally {
     must(await db.from("app_messages").delete().in("record_id",[booking,agreement,bill]));
     must(await db.from("app_venue_signers").delete().eq("agreement_id",agreement));
-    must(await db.from("app_records").delete().in("id",[agreement,bill]));
-    must(await db.from("app_records").delete().eq("id",booking));
-    must(await db.from("app_records").delete().in("id",[a,b]));
+    must(await db.from("app_records").delete().eq("id",bill));
+    // The agreement snapshot and its referenced booking/contact are retained in the disposable test database.
   }
   console.log("✓ Guest audience lifecycle, document access, and queued recipient validation");
 }
@@ -306,8 +309,94 @@ try {
   assert.ok((await prepare(randomUUID(),2500)).error);
   must(await db.rpc("app_apply_payment",{p_event_id:"evt_fixture_"+request,p_payment:payment,p_category:"refund",p_amount:2500,
     p_currency:"usd",p_checkout:null,p_intent:intent,p_subscription:null}));
+  const pending=first(must(await prepare(request,2500)));
+  assert.equal(pending.status,"pending");
+  assert.equal(pending.needs_lookup,true);
+  must(await db.rpc("app_record_refund_result",{p_key:request,p_provider:"re_fixture_"+request,p_intent:intent,
+    p_amount:2500,p_status:"succeeded"}));
   const retry=first(must(await prepare(request,2500)));
   assert.equal(retry.status,"settled");assert.equal(retry.amount,2500);
   assert.equal(first(must(await db.from("app_payments").select("refunded").eq("id",payment).single())).refunded,2500);
+  assert.ok((await prepare(randomUUID(),2500)).error);
+  must(await db.rpc("app_ack_refund",{p_actor:ownerId,p_record:id,p_payment:payment,p_key:request}));
   console.log("✓ Durable refund operation and replay after the provider callback");
+}
+
+{
+  const room=randomUUID(), event=randomUUID(), agreement=randomUUID(), token=randomUUID(), signing=randomUUID();
+  const start=new Date(Date.parse(fixture.unusedAt)+35*86400000).toISOString();
+  const end=new Date(Date.parse(fixture.unusedEnd)+35*86400000).toISOString();
+  const expiry=new Date(Date.now()+3600000).toISOString();
+  const customer=fixture.ids.member;
+  must(await db.from("app_records").insert({id:room,kind:"space",status:"active",title:"Synthetic consent room",location_id:fixture.ids.site,data:{capacity:1,guest_capacity:20}}));
+  let booking=first(must(await db.rpc("app_save_record",{p_actor:ownerId,p_row:{id:event,kind:"event",status:"proposed",
+    version:0,title:"Synthetic proposal history",customer_id:customer,location_id:fixture.ids.site,starts_at:start,ends_at:end,hold_until:expiry,
+    amount_cents:50000,data:{spaces:[room],deposit:10000,guests:10,timezone:"America/Los_Angeles",contract:"Fixture terms"}},p_resources:[room]})) as AppRecord);
+  must(await db.rpc("app_issue_guest_link",{p_record:event,p_version:booking.version,p_hash:token,p_expires:expiry}));
+  const review=(version:number)=>db.rpc("app_proposal_review",{p_record:event,p_version:version});
+  let snapshot=must(await review(booking.version));
+  const accept=(version:number,digest:string)=>db.rpc("app_accept_guest_proposal",{
+    p_token:token,p_record:event,p_version:version,p_digest:digest,p_name:"Synthetic signer",p_consent:true,
+  });
+  must(await db.from("app_records").update({data:{capacity:1,guest_capacity:5}}).eq("id",room));
+  assert.match((await accept(booking.version,snapshot.digest)).error?.message??"",/CAPACITY/);
+  assert.equal(must(await db.from("app_proposal_acceptances").select("record_id").eq("record_id",event))?.length,0);
+  must(await db.from("app_records").update({data:{capacity:1,guest_capacity:20}}).eq("id",room));
+
+  must(await db.from("app_records").insert({id:agreement,kind:"agreement",status:"draft",title:"Synthetic proposed contract",
+    parent_id:event,customer_id:customer,location_id:fixture.ids.site,data:{agreement_type:"Contract",terms:"Original terms"}}));
+  const person=first(must(await db.from("app_records").select("data").eq("id",customer).single()));
+  must(await db.rpc("app_send_venue_agreement",{p_agreement:agreement,p_actor:ownerId,p_version:1,p_signers:[
+    {role:"Customer",email:person.data.email,hash:signing,url:"https://example.test/signing"},
+  ]}));
+  const document=must(await db.rpc("app_view_agreement",{p_token:signing}));
+  assert.equal(document.proposal.amount_cents,50000);
+  must(await db.from("app_records").update({data:{...booking.data,deposit:12000},version:booking.version+1}).eq("id",event));
+  assert.equal(must(await db.rpc("app_venue_signing_code",{p_token:signing,p_proof:"fixture",p_text:"Synthetic code"})),"queued");
+  assert.equal(must(await db.rpc("app_finish_venue_signing",{p_token:signing,p_proof:"fixture",p_name:"Synthetic signer",
+    p_decline:false,p_digest:document.digest,p_consent:true})),"stale");
+  assert.equal(must(await db.from("app_records").select("id").eq("parent_id",event).eq("kind","invoice"))?.length,0);
+
+  booking=first(must(await db.from("app_records").select("*").eq("id",event).single()) as AppRecord|null);
+  snapshot=must(await review(booking.version));
+  booking=first(must(await accept(booking.version,snapshot.digest)) as AppRecord);
+  assert.equal(booking.status,"accepted");
+  assert.ok((await db.from("app_records").update({customer_id:fixture.ids.other}).eq("id",event)).error);
+  // Reoffering the same terms retains the original immutable record.
+  must(await db.from("app_records").update({status:"proposed",version:booking.version+1}).eq("id",event));
+  snapshot=must(await review(booking.version+1));
+  booking=first(must(await accept(booking.version+1,snapshot.digest)) as AppRecord);
+  assert.equal(must(await db.from("app_proposal_acceptances").select("record_id").eq("record_id",event))?.length,2);
+  const deposit=first(must(await db.from("app_records").select("*").eq("parent_id",event).eq("kind","invoice").single()) as AppRecord|null);
+  assert.equal(deposit.amount_cents,12000);
+  const charge=first(must(await db.rpc("app_begin_payment",{p_record:deposit.id,p_version:deposit.version,p_purpose:"invoice",
+    p_amount:deposit.amount_cents,p_period:null,p_target:"paid"})) as Charge);
+  must(await db.from("app_records").update({status:"cancelled",hold_until:null}).eq("id",event));
+  assert.ok((await db.rpc("app_begin_payment",{p_record:deposit.id,p_version:deposit.version,p_purpose:"invoice",
+    p_amount:deposit.amount_cents,p_period:null,p_target:"paid"})).error);
+  const callback={p_event_id:"evt_fixture_late_"+charge.id,p_payment:charge.id,p_category:"paid",p_amount:deposit.amount_cents,
+    p_currency:"usd",p_checkout:null,p_intent:"pi_fixture_late_"+charge.id,p_subscription:null};
+  assert.equal(must(await db.rpc("app_apply_payment",callback)),"needs_review");
+  const late=first(must(await db.from("app_records").select("data").eq("id",deposit.id).single()));
+  assert.equal(late.data.payment_status,"needs_review");
+  console.log("✓ Room capacity recheck, commercial snapshot, accepted history, and late deposit settlement");
+}
+
+{
+  const keys=Array.from({length:61},()=>randomUUID());
+  const issue=(id:string,source:string|null)=>db.rpc("app_request_intake_code",{
+    p_key:id,p_bucket:id,p_payload_hash:"synthetic-payload",p_source:source,p_email:id+"@example.test",
+    p_code_hash:"fixture",p_body:"Synthetic verification",
+  });
+  try {
+    const sourceResults=await Promise.all(keys.slice(0,13).map(id=>issue(id,"synthetic-source-budget")));
+    assert.equal(sourceResults.filter(result=>!result.error).length,12);
+    assert.equal(sourceResults.filter(result=>result.error?.message.includes("RATE_LIMIT")).length,1);
+    const rest=await Promise.all(keys.slice(13).map(id=>issue(id,null)));
+    assert.equal(rest.filter(result=>!result.error).length,48);
+    assert.match((await issue(randomUUID(),null)).error?.message??"",/RATE_LIMIT/);
+  } finally {
+    must(await db.from("app_messages").delete().in("challenge_id",keys));
+  }
+  console.log("✓ Independent source and installation issuance budgets");
 }

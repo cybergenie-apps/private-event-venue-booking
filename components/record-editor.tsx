@@ -13,7 +13,7 @@ import { OfflineReceipts } from "./offline-receipts";
 import { IssueVenueInvoice,VenueInstallmentPreview } from "./venue-operations";
 import { centsInput, fieldToDraft } from "@/lib/validation";
 import {
-  defaultValue, displayDate, displayDetail, Failure, FieldInput, Glyph, lineItems, messageOf, Money, requestJson, sendFile, Status,
+  ApiError,defaultValue, displayDate, displayDetail, Failure, FieldInput, Glyph, lineItems, messageOf, Money, requestJson, sendFile, Status,
 } from "./ui";
 
 type Props = {
@@ -27,6 +27,16 @@ type Checkout = {payment:string;amount:number;mode:"demo" | "stripe";url:string|
 function beginning(entity:Entity,record?:AppRecord,initial?:RecordDraft) {
   return {...Object.fromEntries(entity.fields.map((field) => [field.key,record?.data[field.key] !== undefined
     ? fieldToDraft(field,record.data[field.key]) : defaultValue(field)])),...initial?.data};
+}
+
+function SubmittedContact({value}:{value:unknown}) {
+  if (!value || typeof value!=="object" || !("email" in value)) return null;
+  const contact=value as Record<string,unknown>;
+  return <div className="muted">
+    <p>Public request contact: {String(contact.name??"")} · {String(contact.email??"")}{contact.phone?" · "+String(contact.phone):""}</p>
+    {contact.sms_consent_requested===true?<p>Requested booking text updates for {String(contact.phone)} from the public form
+      {contact.recorded_at?" · "+String(contact.recorded_at):""}. Notice {String(contact.sms_consent_notice??"")}.</p>:null}
+  </div>;
 }
 
 import { EmbedSettings } from "./embed-settings";
@@ -50,6 +60,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   const [priceItem,setPriceItem] = useState("");
   const [billingAction,setBillingAction] = useState<"pause"|"resume"|"cancel"|null>(null);
   const [refundAmount,setRefundAmount] = useState("");
+  const [refundOutcome,setRefundOutcome]=useState("");
   const operator = isOperator(profile);
   const editable = operator || profile.role === "vendor" && record?.kind === "ticket";
   const refZone = records.find(({id}) => id === data.location)?.data.timezone ?? record?.data.timezone;
@@ -123,17 +134,32 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     await run(async () => {await sendFile(file,{id});await updateDetails();setNotice("Attachment added.");});
   }
   function refundStorageKey(payment:string) {return "venue-refund:"+payment;}
+  function clearRefundKey(payment:string) {
+    unsentRefunds.current.delete(payment);
+    try { sessionStorage.removeItem(refundStorageKey(payment)); } catch { /* Storage unavailable. */ }
+  }
   function openRefund(payment:string) {
-    setRefund(payment);setRefundAmount(unsentRefunds.current.get(payment)?.amount??"");
+    setRefund(payment);setRefundOutcome("");
+    const persisted=detail?.payments.find(item=>item.id===payment)?.refund_request;
+    if (persisted) {
+      const amount=persisted.requested_amount==null?"":centsInput(persisted.requested_amount);
+      const request={request:persisted.id,amount};
+      unsentRefunds.current.set(payment,request);
+      try { sessionStorage.setItem(refundStorageKey(payment),JSON.stringify(request)); } catch { /* Storage unavailable. */ }
+      setRefundAmount(amount);
+      setRefundOutcome(persisted.status);
+      return;
+    }
+    setRefundAmount(unsentRefunds.current.get(payment)?.amount??"");
     try {
       const pending=JSON.parse(sessionStorage.getItem(refundStorageKey(payment))??"null") as {amount:string}|null;
       if (pending) setRefundAmount(pending.amount);
-    } catch { /* Session storage can be disabled by the browser. */ }
+    } catch { /* Storage unavailable. */ }
   }
   async function requestRefund(event:FormEvent) {
     event.preventDefault();
     await run(async () => {
-      const amount = refundAmount ? Math.round(Number(refundAmount)*100) : undefined;
+      const amount=refundAmount?Math.round(Number(refundAmount)*100):undefined;
       const storageKey=refundStorageKey(refund);
       let operation=unsentRefunds.current.get(refund)??null;
       try { operation=JSON.parse(sessionStorage.getItem(storageKey)??"null")??operation; } catch { /* Storage unavailable. */ }
@@ -141,12 +167,25 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
       operation??={request:crypto.randomUUID(),amount:refundAmount};
       unsentRefunds.current.set(refund,operation);
       try { sessionStorage.setItem(storageKey,JSON.stringify(operation)); } catch { /* Storage unavailable. */ }
-      const result=await requestJson<{status:string}>("payments/refund",{id,payment:refund,request:operation.request,amount});
-      unsentRefunds.current.delete(refund);
-      try { sessionStorage.removeItem(storageKey); } catch { /* Storage unavailable. */ }
-      setRefund("");setRefundAmount("");await updateDetails();await reload();
-      setNotice(result.status==="requested" ? "Refund requested. The provider event will update the balance." :
-        result.status==="failed"?"The provider did not complete the refund.":"Refund recorded.");
+      try {
+        const result=await requestJson<{status:string}>("payments/refund",{id,payment:refund,request:operation.request,amount});
+        setRefundOutcome(result.status);
+        await updateDetails();await reload();
+      } catch(error) {
+        if (error instanceof ApiError && error.code==="REFUND_INPUT") clearRefundKey(refund);
+        if (error instanceof ApiError && error.code==="PAYMENT") await updateDetails().catch(()=>undefined);
+        throw error;
+      }
+    });
+  }
+  async function acknowledgeRefund() {
+    const request=unsentRefunds.current.get(refund)?.request;
+    if (!request) return;
+    await run(async()=>{
+      await requestJson("payments/refund/ack",{id,payment:refund,request});
+      clearRefundKey(refund);setRefund("");setRefundAmount("");setRefundOutcome("");
+      await updateDetails();await reload();
+      setNotice("Refund status acknowledged.");
     });
   }
   async function manageBilling() {
@@ -161,6 +200,8 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
     });
   }
   const priced = records.filter((row)=>row.kind==="price_item"&&row.status==="active");
+  const refundPayment=detail?.payments.find(payment=>payment.id===refund);
+  const refundMaximum=refundPayment?Math.max(0,(refundPayment.received_amount??refundPayment.amount)-refundPayment.refunded):0;
   const subscribed = detail?.payments.some((item)=>item.period && item.provider_subscription && item.status==="paid");
   const choices = record && profile.role !== "vendor" ? allowedStates(entity,record.status)
     : record && profile.role === "vendor" ? allowedStates(entity,record.status).filter((item)=>[record.status,"scheduled","in_progress","completed"].includes(item))
@@ -191,7 +232,10 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
           {record.data.identity_state==="provisional" ? "Confirm the contact’s identity and email before sharing bookings." :
             record.data.identity_state==="verified" ? "Email verified for this contact." :
             record.data.identity_state==="staff_confirmed" ? "Contact confirmed by venue staff." : "Confirm contact details when needed."}
-          {record.data.sms_consent===true && !record.data.sms_consent_recorded_at?" Text consent needs destination confirmation.":""}
+          {record.data.identity_verified_at? " · "+displayDate(stringValue(record.data.identity_verified_at),timeZone):""}
+          {record.data.sms_consent===true ? record.data.sms_consent_recorded_at?
+            " Text consent confirmed for "+stringValue(record.data.sms_consent_phone)+" · "+displayDate(stringValue(record.data.sms_consent_recorded_at),timeZone)+"."
+            :" Text consent needs destination confirmation.":""}
         </p>:null}
         {editable ? <form id="record-form" onSubmit={save}>
           <div className="form-grid">
@@ -256,6 +300,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
             <span className="timeline-mark"/><div><strong>{labelFor(event.type)}</strong>
               <small>{displayDate(event.created_at,zone)}{typeof event.detail.to === "string" ? " · "+labelFor(event.detail.to) : ""}</small>
               {typeof event.detail.message === "string" ? <p>{event.detail.message}</p>:null}
+              {operator?<SubmittedContact value={event.detail.submitted_contact}/>:null}
             </div>
           </li>)}</ol>:<p className="muted">{detail?"No activity yet.":"Loading activity…"}</p>}
         </section>
@@ -296,10 +341,10 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
           </div>:<div className="notice"><p>Local test checkout · {Money(checkout.amount)}</p>
             <button className="button primary" disabled={busy} onClick={complete}>Complete test payment</button></div>}
           {detail?.payments.length ? <ul className="payment-list">{detail.payments.map((item)=><li key={item.id}>
-            <span>{labelFor(item.purpose)} · {Money(item.amount)}{item.refunded ? " · refunded "+Money(item.refunded):""}</span>
+            <span>{labelFor(item.purpose)} · {Money(item.received_amount??item.amount)}{item.received_amount!=null && item.received_amount!==item.amount?" received (expected "+Money(item.amount)+")":""}{item.refunded ? " · refunded "+Money(item.refunded):""}</span>
             <Status value={item.status}/>
-            {["owner","manager"].includes(profile.role) && ["paid","issue"].includes(item.status) && (item.tender ?? "stripe")==="stripe" && item.provider_intent && item.refunded<item.amount ?
-              <button className="button small subtle" onClick={()=>openRefund(item.id)}>Refund</button>:null}
+            {["owner","manager"].includes(profile.role) && (item.refund_request || ["paid","issue"].includes(item.status) && !item.review_required && (item.tender ?? "stripe")==="stripe" && item.provider_intent && item.refunded<(item.received_amount??item.amount)) ?
+              <button className="button small subtle" onClick={()=>openRefund(item.id)}>{item.refund_request?"Review refund":"Refund"}</button>:null}
           </li>)}</ul>:null}
           {subscribed && record.kind==="pass" && record.status!=="ended" && ["owner","manager"].includes(profile.role) ? <div className="actions">
             {record.status==="active" ? <button type="button" className="button subtle" disabled={busy} onClick={()=>setBillingAction("pause")}>Pause billing</button>:null}
@@ -312,9 +357,14 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
               <button type="button" className="button subtle" onClick={()=>setBillingAction(null)}>Back</button></div>
           </div>:null}
           {refund ? <form onSubmit={requestRefund} className="panel pad nested-form">
-            <label className="field"><span>Refund amount (blank for remaining)</span><input type="number" min="0.01" step="0.01"
-              value={refundAmount} onChange={(event)=>setRefundAmount(event.target.value)}/></label>
-            <div className="actions"><button className="button primary" disabled={busy}>Confirm refund</button>
+            <label className="field"><span>Refund amount (blank for remaining)</span><input type="number" min="0.01" max={refundPayment?.refund_request?undefined:refundMaximum/100} step="0.01"
+              value={refundAmount} readOnly={!!refundPayment?.refund_request || !!refundOutcome} onChange={(event)=>setRefundAmount(event.target.value)}/></label>
+            {refundOutcome && refundOutcome!=="pending"?<p className="notice" role="status">
+              {refundOutcome==="settled"?"Refund recorded.":refundOutcome==="failed"?"The provider did not complete this refund.":"Refund requested. Waiting for the provider and ledger to confirm."}
+            </p>:null}
+            <div className="actions">
+              {["settled","failed"].includes(refundOutcome)?<button type="button" className="button primary" disabled={busy} onClick={acknowledgeRefund}>Acknowledge refund status</button>:
+                <button className="button primary" disabled={busy}>{refundPayment?.refund_request || refundOutcome?"Check refund status":"Confirm refund"}</button>}
               <button className="button subtle" type="button" onClick={()=>setRefund("")}>Back</button></div>
           </form>:null}
         </section>:null}

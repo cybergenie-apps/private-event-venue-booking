@@ -5,24 +5,32 @@ import Link from "next/link";
 import { definition } from "@/lib/definition";
 import type { AppDefinition, AppRecord, Profile } from "@/lib/model";
 import { isOperator, stringValue } from "@/lib/model";
-import { displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, Status } from "./ui";
+import { displayContractDate, displayDate, displayDetail, Failure, Glyph, lineItems, messageOf, Money, requestJson, Status } from "./ui";
 
 import { FloorDiagram } from "./venue-floorplan";
 import { floorItems } from "@/lib/floor-layout";
 import { runSheet } from "@/lib/run-sheet";
 
 const app:AppDefinition = definition;
+type AgreementHistory={
+  document:{digest:string;snapshot:{title:string;terms:string;summary:string;venue?:string|null;rooms?:string[];
+    target:{starts_at:string|null;ends_at:string|null;timezone:string};proposal?:{snapshot:{amount_cents:number;data:{deposit?:number}}}|null}}|null;
+  signers:{signer_role:string;signed_name:string|null;signed_at:string|null;declined_at:string|null}[];
+};
 
 export function PrintRecord({id}:{id:string}) {
   const [rows,setRows] = useState<AppRecord[]>([]);
   const [team,setTeam] = useState<Profile[]>([]);
   const [error,setError] = useState("");
+  const [history,setHistory]=useState<AgreementHistory>();
   useEffect(() => {
     let current = true;
-    requestJson<{records:AppRecord[];profile:Profile;team:Profile[]}>("workspace").then(({records,profile,team}) => {
+    requestJson<{records:AppRecord[];profile:Profile;team:Profile[]}>("workspace").then(async ({records,profile,team}) => {
       if (!isOperator(profile)) throw new Error("Sign in as staff to view this document.");
-      if (!records.some((row)=>row.id===id)) throw new Error("The document could not be found.");
-      if(current){setRows(records);setTeam(team);}
+      const record=records.find(row=>row.id===id);
+      if (!record) throw new Error("The document could not be found.");
+      const archive=record.kind==="agreement"?(await requestJson<{agreementHistory?:AgreementHistory}>("record?id="+id)).agreementHistory:undefined;
+      if(current){setRows(records);setTeam(team);setHistory(archive);}
     }).catch((error)=>{if(current)setError(messageOf(error));});
     return ()=>{current=false;};
   },[id]);
@@ -56,6 +64,18 @@ export function PrintRecord({id}:{id:string}) {
         <tbody>{items.map((line,index)=><tr key={index}><td>{line.description}</td><td>{line.quantity}</td>
           <td>{Money(line.unit_cents)}</td><td>{Money(line.unit_cents*line.quantity)}</td></tr>)}</tbody></table>:null}
       {record.amount_cents ? <p className="print-total">Total <strong>{Money(record.amount_cents)}</strong></p>:null}
+      {history?<section className="panel-gap">
+        <h2>Recorded agreement</h2>
+        {history.document?<><p>Document reference {history.document.digest}</p>
+          {history.document.snapshot.venue?<p>{history.document.snapshot.venue}</p>:null}
+          {history.document.snapshot.target.starts_at?<p>{displayContractDate(history.document.snapshot.target.starts_at,history.document.snapshot.target.timezone)}
+            {history.document.snapshot.target.ends_at?" – "+displayContractDate(history.document.snapshot.target.ends_at,history.document.snapshot.target.timezone):""}</p>:null}
+          {history.document.snapshot.rooms?.length?<p>Rooms: {history.document.snapshot.rooms.join(", ")}</p>:null}
+          {history.document.snapshot.proposal?<p>Booking total {Money(history.document.snapshot.proposal.snapshot.amount_cents)} · Deposit {Money(history.document.snapshot.proposal.snapshot.data.deposit??0)}</p>:null}
+          </>:<p>Archived issued agreement{record.data.document_hash?" · Reference "+stringValue(record.data.document_hash):""}</p>}
+        {history.signers.map(signer=><p key={signer.signer_role}>{signer.signer_role}: {signer.signed_name && signer.signed_at?
+          signer.signed_name+" · "+displayContractDate(signer.signed_at,zone):signer.declined_at?"Declined":"Awaiting signature"}</p>)}
+      </section>:null}
       {record.data.signed_name ? <p className="notice">Accepted by {stringValue(record.data.signed_name)} · {displayDate(stringValue(record.data.signed_at),zone)}</p>:null}
       {record.kind==="event" && runSheet(rows,record.id).length ? <>
         <h2>Run of show</h2>

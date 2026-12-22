@@ -43,6 +43,11 @@ export function Status({value}:{value:string}) {
   return <span className={"status "+color}><span aria-hidden="true"/>{labelFor(value)}</span>;
 }
 
+export function displayContractDate(value:string,zone:string) {
+  return new Intl.DateTimeFormat("en-US",{timeZone:zone,year:"numeric",month:"short",day:"numeric",
+    hour:"numeric",minute:"2-digit",timeZoneName:"shortOffset"}).format(new Date(value));
+}
+
 export class ApiError extends Error {
   constructor(message:string, readonly status:number,readonly code?:string) { super(message); }
 }

@@ -53,7 +53,8 @@ export async function processVenueInvoices() {
       if (row.status==="scheduled") issued++;
       row=updated;
     }
-    if (row.amount_cents<=numberValue(row.data.paid_cents)) continue;
+    if (row.amount_cents<=numberValue(row.data.paid_cents) || row.data.payment_status==="needs_review" ||
+      !must(await db.rpc("app_invoice_checkout_ready",{p_record:row.id}))) continue;
     if (!row.customer_id) continue;
     const contact=await recordById(db,row.customer_id);
     if (!contact.data.email) continue;

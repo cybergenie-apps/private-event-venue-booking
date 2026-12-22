@@ -18,7 +18,7 @@ import { handleTwilioVoice } from "@/lib/twilio";
 import { paymentPurposes, type Profile } from "@/lib/model";
 import { exportRecords, fileDownload, importRecords, inviteTeam, processScheduledRecords, publishUpdates,
   recordDetails, shareRecord, teamDirectory, uploadFile } from "@/lib/operations";
-import { beginCheckout, completeDemoPayment, handleStripeWebhook, manageSubscription, refundPayment } from "@/lib/payments";
+import { acknowledgeRefund,beginCheckout, completeDemoPayment, handleStripeWebhook, manageSubscription, refundPayment } from "@/lib/payments";
 import { assertOperator, defaultZone, listWorkspace, recordById, saveRecord, visibleRecord } from "@/lib/records";
 import { workspaceDestination } from "@/lib/auth-return";
 import { AppError, draftSchema, intakeSchema, parse, uuid } from "@/lib/validation";
@@ -231,6 +231,10 @@ async function handlePost(request:Request, path:string[]) {
     }
     case "payments/offline": return appResponse(await offlinePayment(input,profile),201);
     case "payments/offline/reverse": return appResponse(await reverseOfflinePayment(input,profile));
+    case "payments/refund/ack": {
+      const body=parse(z.object({id:uuid,payment:uuid,request:uuid}),input);
+      return appResponse(await acknowledgeRefund(await recordById(admin(),body.id),body.payment,body.request,profile));
+    }
     case "payments/refund": {
       const body = parse(z.object({id:uuid,payment:uuid,request:uuid,amount:z.number().int().positive().optional()}),input);
       return appResponse(await refundPayment(await recordById(admin(),body.id),body.payment,body.request,body.amount,profile));

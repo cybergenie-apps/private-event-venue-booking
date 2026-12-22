@@ -39,6 +39,8 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
   const [verification,setVerification]=useState(false);
   const [code,setCode]=useState("");
   const [notice,setNotice]=useState("");
+  const codeInput=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(verification)codeInput.current?.focus();},[verification]);
   function resetSubmission() {
     requestId.current=null;
     setVerification(false);setCode("");setNotice("");
@@ -118,8 +120,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
       </div> : null}
       {pass && mode.pass ? <p className="notice">A membership or class pass is linked. Use the email on that pass.</p> : null}
       {mode.kind==="inquiry" && handoffUnavailable?<p className="notice">The requested room is unavailable. You can still send an inquiry.</p>:null}
-      {error ? <Failure>{error}</Failure> : null}
-      {notice?<p className="notice" role="status">{notice}</p>:null}
+      {error && !verification ? <Failure>{error}</Failure> : null}
       {savedLink ? <Link className="button primary" href={savedLink}>Open saved request</Link> : null}
     </div>
     <form className="panel request-form" onSubmit={submit}>
@@ -144,8 +145,8 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
       </fieldset>:null}
       <div className="subhead"><h2>Contact details</h2></div>
       <div className="form-grid">
-        <label className="field"><span>Name</span><input value={name} autoComplete="name" required maxLength={120} onChange={(event) => {setName(event.target.value);resetSubmission();}}/></label>
-        <label className="field"><span>Email</span><input value={email} type="email" autoComplete="email" required maxLength={254} onChange={(event) => {setEmail(event.target.value);resetSubmission();}}/></label>
+        <label className="field"><span>Name <span className="required" aria-hidden="true">*</span></span><input aria-label="Name" value={name} autoComplete="name" required maxLength={120} onChange={(event) => {setName(event.target.value);resetSubmission();}}/></label>
+        <label className="field"><span>Email <span className="required" aria-hidden="true">*</span></span><input aria-label="Email" value={email} type="email" autoComplete="email" required maxLength={254} onChange={(event) => {setEmail(event.target.value);resetSubmission();}}/></label>
         <label className="field"><span>Mobile number (optional)</span><input value={phone} type="tel" autoComplete="tel" maxLength={35} onChange={(event) => {setPhone(event.target.value);resetSubmission();}}/></label>
         <label className="toggle-line"><input type="checkbox" checked={consent} onChange={(event) => {setConsent(event.target.checked);resetSubmission();}}/>
           <span>Text me about this request<small>Message and data rates may apply. Reply STOP to opt out.</small></span>
@@ -154,10 +155,11 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
       </div>
       {fields.length ? <div className="subhead"><h2>Request details</h2></div> : null}
       {selectedRoom?<div className="notice">
-        <strong>{selectedRoom.room} · {selectedRoom.venue}</strong><p>Up to {selectedRoom.capacity} guests · {timezone}</p>
+        <strong>{selectedRoom.room} · {selectedRoom.venue}</strong><p>Up to {selectedRoom.capacity} guests · Times shown in {timezone.replaceAll("_"," ")}.</p>
         <button className="text-button" type="button" onClick={()=>{setData(previous=>({...previous,location:undefined,requested_spaces:[]}));resetSubmission();}}>Request a different room</button>
       </div>:null}
-      {selected?.detail.venue_name?<p className="notice">{String(selected.detail.room_name)} · {String(selected.detail.venue_name)} · {limit} guests maximum</p>:null}
+      {selected?.detail.venue_name?<div className="notice"><strong>{String(selected.detail.room_name)} · {String(selected.detail.venue_name)}</strong>
+        <p>Up to {limit} guests · Times shown in {timezone.replaceAll("_"," ")}.</p></div>:null}
       <div className="form-grid">
         {fields.map((field) => <FieldInput key={field.key} field={field} timezone={timezone}
           minDateTime={field.type==="datetime"?field.key==="ends_at" && typeof data.starts_at==="string" && data.starts_at?
@@ -170,17 +172,19 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
           <input type="file" aria-label="Photo (optional)" aria-describedby="ticket-photo-help" accept="image/png,image/jpeg,image/webp" onChange={(event) => setFile(event.target.files?.[0] ?? null)}/>
           <small id="ticket-photo-help">Use a photo smaller than 4 MB.</small></label> : null}
       </div>
-      {fields.some((field) => field.type === "datetime") ? <p className="muted">Times shown in {timezone.replaceAll("_"," ")}.</p> : null}
-      {verification?<div className="panel-gap">
-        <label className="field"><span>Email verification code</span><input value={code} onChange={event=>setCode(event.target.value)}
+      {!selectedRoom && !selected?.detail.venue_name && fields.some((field) => field.type === "datetime") ? <p className="muted">Times shown in {timezone.replaceAll("_"," ")}.</p> : null}
+      {verification?<section className="panel-gap">
+        {notice?<p className="notice" role="status">{notice}</p>:null}
+        {error?<Failure>{error}</Failure>:null}
+        <label className="field"><span>Email verification code <span className="required" aria-hidden="true">*</span></span><input ref={codeInput} aria-label="Email verification code" value={code} onChange={event=>setCode(event.target.value)}
           inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6}/></label>
-        <button type="button" className="button subtle" disabled={busy} onClick={()=>void send(true)}>Send another code</button>
-      </div>:null}
+      </section>:null}
       <div className="actions">
         <button className="button primary" type="submit" disabled={busy || !!savedLink || !!mode.catalog && !selected ||
           mode.key==="package" && (verificationUnavailable || catalog?.verificationAvailable===false)}>
           {busy ? "Saving…" : verification ? "Verify and hold package" : mode.key==="package"?"Email verification code":mode.button}<Glyph name="right" size={17}/>
         </button>
+        {verification?<button type="button" className="button subtle" disabled={busy} onClick={()=>void send(true)}>Send another code</button>:null}
       </div>
     </form>
   </main>;

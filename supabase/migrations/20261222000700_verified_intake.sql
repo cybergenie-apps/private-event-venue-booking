@@ -48,7 +48,8 @@ begin
       for no key update;
     if offer.id is null or offer.version<>p_offer_version or offer.location_id is distinct from venue or
       p_row->'data'->>'package' is distinct from p_offer::text or p_row->>'status'<>'proposed' or
-      started is null or (p_row->>'ends_at')::timestamptz is null or
+      started is null or (p_row->>'ends_at')::timestamptz is null or cardinality(p_resources)<>1 or
+      p_resources[1] is distinct from (offer.data->>'space')::uuid or
       coalesce((p_row->'data'->>'guests')::integer,0)>coalesce((offer.data->>'guest_capacity')::integer,0) then
       raise exception 'STALE: This package changed. Refresh and review the options.';
     end if;
@@ -73,10 +74,20 @@ begin
     identity_data:=case when package_request then jsonb_build_object('identity_state','verified',
       'identity_email',p_contact->>'email','identity_verified_at',now(),'identity_source','email_code')
       else jsonb_build_object('identity_state','provisional') end;
-    insert into public.app_records(kind,title,status,data)
+    insert into public.app_records(kind,title,status,data,location_id)
       values('customer',p_contact->>'name','active',
-        jsonb_build_object('email',p_contact->>'email','phone',p_contact->>'phone','sms_consent',false)||identity_data)
+        jsonb_build_object('email',p_contact->>'email','phone',p_contact->>'phone','sms_consent',false,'location',venue)||identity_data,venue)
       returning * into contact;
+  end if;
+  if package_request then
+    perform public.app_validate_venue_rooms((p_row->>'id')::uuid,venue,p_resources,
+      coalesce((p_row->'data'->>'guests')::integer,0));
+  elsif jsonb_typeof(p_row->'data'->'requested_spaces')='array' and jsonb_array_length(p_row->'data'->'requested_spaces')>0 then
+    if jsonb_array_length(p_row->'data'->'requested_spaces')<>1 then raise exception 'SCHEDULE: Choose a published room.'; end if;
+    perform id from public.app_records where id=(p_row->'data'->'requested_spaces'->>0)::uuid
+      and kind='space' and status='active' and location_id=venue and data->>'public'='true'
+      and (data->>'guest_capacity')::integer>=coalesce((p_row->'data'->>'guests')::integer,0) for no key update;
+    if not found then raise exception 'SCHEDULE: This room is no longer available for your group.'; end if;
   end if;
   p_row:=p_row||jsonb_build_object('customer_id',contact.id,'data',
     coalesce(p_row->'data','{}')||jsonb_build_object('customer',contact.id));
@@ -117,7 +128,7 @@ begin
     (not p_signing and item.kind not in ('inquiry','event','invoice')) or
     (item.kind='invoice' and item.status not in ('open','overdue','paid')) then return null; end if;
   if item.kind in ('invoice','agreement') and (booking.id is null or booking.id is distinct from item.parent_id or
-    booking.customer_id is distinct from item.customer_id) then return null; end if;
+    booking.customer_id is distinct from item.customer_id or booking.location_id is distinct from item.location_id) then return null; end if;
   select * into contact from public.app_records where id=item.customer_id and kind='customer' and status='active' for no key update;
   if contact.id is null or (item.kind<>'inquiry' and contact.data->>'identity_state'='provisional') then return null; end if;
   return jsonb_build_object('record',item.id,'generation',item.guest_generation,
