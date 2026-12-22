@@ -259,3 +259,36 @@ try {
   }
   console.log("✓ Email challenge retry, attempt limit, expiration and role boundary");
 }
+
+{
+  const id=randomUUID(), firstPay=randomUUID(), nextPay=randomUUID();
+  const initialIntent="pi_fixture_"+firstPay, nextIntent="pi_fixture_"+nextPay;
+  const paidEvent="evt_fixture_"+firstPay, refundEvent="evt_fixture_refund_"+firstPay, nextEvent="evt_fixture_"+nextPay;
+  const event=(payment:string|null,category:string,amount:number,intent:string,key:string)=>({
+    p_event_id:key,p_payment:payment,p_category:category,p_amount:amount,p_currency:"usd",
+    p_checkout:null,p_intent:intent,p_subscription:null,
+  });
+  try {
+    must(await db.from("app_records").insert({id,kind:"invoice",status:"open",title:"Synthetic ledger",amount_cents:10000,
+      data:{due_on:"2025-01-01",timezone:"America/Los_Angeles"}}));
+    must(await db.from("app_payments").insert({id:firstPay,record_id:id,purpose:"invoice",amount:10000,currency:"usd",target_status:"paid"}));
+    assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",4000,initialIntent,refundEvent))),"pending");
+    assert.equal(must(await db.rpc("app_apply_payment",event(firstPay,"paid",10000,initialIntent,paidEvent))),"paid");
+    let bill=first(must(await db.from("app_records").select("*").eq("id",id).single()));
+    assert.equal(bill.data.paid_cents,6000);assert.equal(bill.status,"overdue");
+    assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",4000,initialIntent,refundEvent))),"duplicate");
+    must(await db.from("app_payments").insert({id:nextPay,record_id:id,purpose:"invoice",amount:4000,currency:"usd",target_status:"paid"}));
+    assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",8000,initialIntent,refundEvent+"-later"))),"refunded");
+    await db.rpc("app_apply_payment",event(nextPay,"paid",4000,nextIntent,nextEvent));
+    bill=first(must(await db.from("app_records").select("*").eq("id",id).single()));
+    assert.equal(bill.data.paid_cents,6000);assert.equal(bill.status,"overdue");
+    assert.equal(must(await db.rpc("app_apply_payment",event(null,"refund",10000,initialIntent,refundEvent+"-full"))),"refunded");
+    bill=first(must(await db.from("app_records").select("*").eq("id",id).single()));
+    assert.equal(bill.data.paid_cents,4000);assert.equal(bill.status,"overdue");
+  } finally {
+    must(await db.from("app_provider_events").delete().in("id",[paidEvent,refundEvent,refundEvent+"-later",refundEvent+"-full",nextEvent]));
+    must(await db.from("app_payments").delete().eq("record_id",id));
+    must(await db.from("app_records").delete().eq("id",id));
+  }
+  console.log("✓ Reordered Stripe refunds, mixed ledger and invoice aging");
+}

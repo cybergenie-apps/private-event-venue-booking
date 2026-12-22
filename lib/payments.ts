@@ -78,7 +78,7 @@ export async function beginCheckout(
 }
 
 type PaymentEvent = {
-  payment: string;
+  payment: string|null;
   category: string;
   amount: number;
   currency: string;
@@ -105,7 +105,6 @@ export async function handleStripeWebhook(raw: string, signature: string, guestT
     if (error instanceof AppError) throw error;
     throw new AppError("Invalid Stripe signature.",400,"SIGNATURE");
   }
-  const db = admin();
   const empty: Omit<PaymentEvent,"payment"|"category"> = {
     amount:0,currency:"usd",checkout:null,intent:null,subscription:null,timestamp:event.created ?? 0,
   };
@@ -124,9 +123,8 @@ export async function handleStripeWebhook(raw: string, signature: string, guestT
     const charge = event.data.object;
     const intent = identifier(charge.payment_intent);
     if (!intent) return "ignored";
-    const found = must(await db.from("app_payments").select("id").eq("provider_intent",intent).maybeSingle()) as {id:string}|null;
-    if (!found) return "ignored";
-    return applyPaymentEvent(event.id,{...empty,payment:found.id,category:"refund",amount:charge.amount_refunded,intent});
+    return applyPaymentEvent(event.id,{...empty,payment:null,category:"refund",amount:charge.amount_refunded,
+      currency:charge.currency,intent});
   }
   if (event.type === "invoice.paid" || event.type === "invoice.payment_failed") {
     const invoice = event.data.object;
@@ -177,7 +175,7 @@ export async function refundPayment(record: AppRecord,paymentId:string,requested
   const mode = integrationsMode();
   if (mode === "demo") {
     const raw = JSON.stringify({id:"evt_refund_"+charge.id+"_"+(charge.refunded+amount),type:"charge.refunded",
-      data:{object:{amount_refunded:charge.refunded+amount,payment_intent:charge.provider_intent}}});
+      data:{object:{amount_refunded:charge.refunded+amount,currency:charge.currency,payment_intent:charge.provider_intent}}});
     const signature = stripeClient().webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret()});
     return {status:await handleStripeWebhook(raw,signature)};
   }
