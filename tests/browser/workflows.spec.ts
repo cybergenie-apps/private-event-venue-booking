@@ -516,6 +516,47 @@ testWithGuest("published room search hands off the inquiry and calendar subscrip
   expect((await guest.request.get(url)).status()).toBe(404);
 });
 
+testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",async ({page,guest})=>{
+  await signIn(page);
+  const venueZone="America/New_York";
+  const venue=await page.request.post("/api/record",{data:{
+    kind:"location",title:"Eastern test venue",status:"active",data:{timezone:venueZone},
+  }});
+  expect(venue.ok()).toBeTruthy();
+  const {id:location}=await venue.json() as {id:string};
+  const room=await page.request.post("/api/record",{data:{
+    kind:"space",title:"Eastern test room",status:"active",data:{location,guest_capacity:30,capacity:1,public:true},
+  }});
+  expect(room.ok()).toBeTruthy();
+
+  const instant=(value:string)=>new Date(Date.parse(value)+30*86400000);
+  const starts=localInput(instant(fixture.unusedAt).toISOString(),venueZone);
+  const ends=localInput(instant(fixture.unusedEnd).toISOString(),venueZone);
+  await guest.goto("/embed?"+new URLSearchParams({location,starts,ends,guests:"12"}));
+  await guest.getByRole("link",{name:"Request this room"}).click();
+  const label=guest.getByText("Times shown in America/New York.",{exact:true});
+  await expect(label).toBeVisible();
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Ends at",{exact:true})).toHaveValue(ends);
+  await guest.screenshot({path:"artifacts/guest-request-venue-time-desktop.png",animations:"disabled",fullPage:true});
+  await guest.setViewportSize({width:390,height:844});
+  await expect(label).toBeVisible();
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+  expect(await guest.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await guest.screenshot({path:"artifacts/guest-request-venue-time.png",animations:"disabled",fullPage:true});
+
+  await contact(guest,"Synthetic eastern guest",uniqueEmail("eastern"));
+  await guest.getByRole("button",{name:"Send inquiry",exact:true}).click();
+  await expect(guest).toHaveURL(/\/portal\//);
+  const token=new URL(guest.url()).pathname.split("/").at(-1)!;
+  const submitted=await guest.request.get("/api/portal",{params:{token}});
+  expect(submitted.ok()).toBeTruthy();
+  const saved=await submitted.json() as {starts_at:string;ends_at:string;data:{timezone:string}};
+  expect(saved.data.timezone).toBe(venueZone);
+  expect(Date.parse(saved.starts_at)).toBe(instant(fixture.unusedAt).valueOf());
+  expect(Date.parse(saved.ends_at)).toBe(instant(fixture.unusedEnd).valueOf());
+});
+
 test("room calendars include combined bookings on both sides of local midnight",async ({page})=>{
   await signIn(page);
   async function make(kind:string,title:string,status:string,data:Record<string,unknown>) {

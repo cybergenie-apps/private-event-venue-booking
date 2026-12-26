@@ -14,7 +14,9 @@ type CatalogResponse = {
   options:{id:string;kind:string;activity:string;title:string;amount:number}[];
 };
 
-export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initialData}:{initialMode?:string;initialOffer?:string;pass?:string;defaultZone:string;initialData?:Record<string,unknown>}) {
+export function PublicRequest({initialMode,initialOffer,pass,defaultZone,roomZone,initialData}:{
+  initialMode?:string;initialOffer?:string;pass?:string;defaultZone:string;roomZone?:string;initialData?:Record<string,unknown>;
+}) {
   const router = useRouter();
   const [mode,setMode] = useState<Intake>(app.intake.find((item) => item.key === initialMode) ?? app.intake[0]);
   const [catalog,setCatalog] = useState<CatalogResponse|null>(null);
@@ -40,7 +42,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
   const entity = app.entities.find((item) => item.key === mode.kind)!;
   const offers = catalog?.catalog[mode.key] ?? [];
   const selected = offers.find((item) => item.id === offer);
-  const timezone = stringValue(selected?.detail.timezone) || defaultZone;
+  const timezone = stringValue(selected?.detail.timezone) || (mode.kind==="inquiry" && data.location ? roomZone : undefined) || defaultZone;
   const fields = entity.fields.filter((field) => mode.fields.includes(field.key)&&!["location","requested_spaces"].includes(field.key));
   const optionChoices = (kind:string) => (catalog?.options ?? []).filter((item) => item.kind === kind && item.activity === selected?.detail.activity)
     .map((item) => ({id:item.id,title:item.title+" · "+Money(item.amount)}));
@@ -107,6 +109,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
         </label>
       </div>
       {fields.length ? <div className="subhead"><h2>Request details</h2></div> : null}
+      {fields.some((field) => field.type === "datetime") ? <p className="muted">Times shown in {timezone.replaceAll("_"," ")}.</p> : null}
       <div className="form-grid">
         {fields.map((field) => <FieldInput key={field.key} field={field} timezone={timezone}
           choices={field.key === "tier"||field.key === "addons" ? optionChoices(field.target ?? "") : undefined}
@@ -117,7 +120,6 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,initial
           <input type="file" aria-label="Photo (optional)" aria-describedby="ticket-photo-help" accept="image/png,image/jpeg,image/webp" onChange={(event) => setFile(event.target.files?.[0] ?? null)}/>
           <small id="ticket-photo-help">Use a photo smaller than 4 MB.</small></label> : null}
       </div>
-      {fields.some((field) => field.type === "datetime") ? <p className="muted">Times shown in {timezone.replaceAll("_"," ")}.</p> : null}
       <div className="actions">
         <button className="button primary" type="submit" disabled={busy || !!savedLink || !!mode.catalog && !selected}>
           {busy ? "Saving…" : mode.button}<Glyph name="right" size={17}/>

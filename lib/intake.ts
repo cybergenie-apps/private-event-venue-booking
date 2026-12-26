@@ -5,6 +5,7 @@ import { admin, first, must, type AdminClient } from "./database";
 import { assertOperator, assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
 import { allowedPayments } from "./payment-rules";
+import { publishedRoomVenue } from "./venue-availability";
 
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 export const newToken = () => randomBytes(32).toString("base64url");
@@ -111,10 +112,7 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
 
   if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
     if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
-    const room=await recordById(db,data.requested_spaces[0]);
-    if(room.kind!=="space"||room.status!=="active"||room.data.public!==true||!room.location_id)
-      throw new AppError("This room is no longer published.",409);
-    data.location=room.location_id;
+    data.location=(await publishedRoomVenue(db,data.requested_spaces[0])).id;
   }else if(mode.kind==="inquiry") delete data.location;
   if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
     throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");
