@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { isLoopbackHttpUrl } from "../scripts/demo-env.mjs";
 import { AppError } from "./validation";
 
 type Failure = { message: string; code?: string; details?: string };
@@ -24,6 +25,10 @@ export function publicConfig() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new AppError("Set the Supabase URL and publishable key. See the deployment guide.",503,"CONFIG");
+  if (process.env.INTEGRATIONS_MODE === "demo" && (!isLoopbackHttpUrl(process.env.APP_URL) ||
+      !isLoopbackHttpUrl(url) || process.env.VERCEL_ENV === "production")) {
+    throw new AppError("Demo integrations require both an app and Supabase on loopback.",503,"CONFIG");
+  }
   return { url, key };
 }
 
@@ -50,11 +55,7 @@ export function integrationsMode(): "disabled" | "demo" | "live" {
   const mode = process.env.INTEGRATIONS_MODE;
   if (mode === "live") return "live";
   if (mode === "demo") {
-    const local = ["127.0.0.1","localhost","[::1]"].includes(new URL(appOrigin()).hostname);
-    const localDb = ["127.0.0.1","localhost","[::1]"].includes(new URL(publicConfig().url).hostname);
-    if (!local || !localDb || process.env.VERCEL_ENV === "production") {
-      throw new AppError("Demo integrations require both an app and Supabase on loopback.",503,"CONFIG");
-    }
+    publicConfig();
     return "demo";
   }
   return "disabled";

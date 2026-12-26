@@ -7,8 +7,53 @@ import type { AppDefinition, Entity } from "../lib/model";
 import { allowedPayments } from "../lib/payment-rules";
 import { csvCell, readCsv } from "../lib/csv";
 import { e164, localInput, moneyCents, normalizeDraft, toInstant, totalAmount } from "../lib/validation";
+import { admin, integrationsMode, publicConfig } from "../lib/database";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const app:AppDefinition = definition;
+test("demo mode rejects hosted configuration before creating a Supabase client", (t) => {
+  const settings = {
+    APP_URL: "http://127.0.0.1:3000",
+    NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid",
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "synthetic-public",
+    SUPABASE_SERVICE_ROLE_KEY: "synthetic-service",
+    INTEGRATIONS_MODE: "demo",
+    VERCEL_ENV: "",
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env,settings);
+  assert.throws(publicConfig,/loopback/);
+  assert.throws(admin,/loopback/);
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
+  assert.equal(integrationsMode(),"demo");
+  assert.equal(publicConfig().url,"http://127.0.0.1:54321");
+  process.env.APP_URL = "https://venue.example.invalid";
+  assert.throws(publicConfig,/loopback/);
+  process.env.INTEGRATIONS_MODE = "disabled";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = settings.NEXT_PUBLIC_SUPABASE_URL;
+  assert.equal(publicConfig().url,settings.NEXT_PUBLIC_SUPABASE_URL);
+});
+
+test("local startup rejects a conflicting live mode before launching Supabase", (t) => {
+  const directory = mkdtempSync(join(tmpdir(),"venue-demo-test-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const result = spawnSync(process.execPath,[resolve("scripts/local.mjs")],{
+    cwd:directory,env:{...process.env,INTEGRATIONS_MODE:"live"},encoding:"utf8",
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Unset INTEGRATIONS_MODE/);
+  assert.doesNotMatch(result.stdout,/Starting local Supabase/);
+});
+
 test("vertical forms and transitions only reference supported business records", () => {
   const kinds = new Set(app.entities.map(({key})=>key));
   assert.equal(kinds.size,app.entities.length);
