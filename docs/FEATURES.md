@@ -110,6 +110,8 @@ Create an **Agreement** linked to an event and enter the exact terms to be signe
 
 A signed version keeps its terms and document reference and can be printed or saved as PDF. Use an addendum for changes. Once all signers accept, proposed schedule changes are saved through the space capacity check. Conflicts are flagged for review.
 
+Issue a new agreement if the booking changes customers or an invited email address changes. A pending agreement for an earlier customer can still retain its signature history. Any booking changes from that agreement go to staff review.
+
 ## Tentative holds, installments and equipment
 
 Use **Tentative** to queue an event without blocking a room. Scheduled processing offers the earliest eligible room hold when capacity opens and emails the contact. Define combined rooms by selecting their physical sections. Set room hours, duration limits, lead time, blackout dates and setup or teardown buffers in **Spaces**.

@@ -61,6 +61,46 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
 }
 
 {
+  const booking = first(must(await db.from("app_records").insert({
+    kind:"event",title:"Synthetic agreement handoff",status:"proposed",customer_id:fixture.ids.member,
+    location_id:fixture.ids.site,starts_at:fixture.unusedAt,ends_at:fixture.unusedEnd,amount_cents:50000,
+    data:{spaces:[fixture.ids.space],deposit:10000},
+  }).select("id").single()));
+  const agreement = first(must(await db.from("app_records").insert({
+    kind:"agreement",title:"Synthetic customer agreement",status:"draft",parent_id:booking.id,
+    customer_id:fixture.ids.member,
+  }).select("id").single()));
+  const hash = randomUUID();
+  const proof = randomUUID();
+  const issue = (version:number) => db.rpc("app_send_venue_agreement",{
+    p_agreement:agreement.id,p_actor:null,p_version:version,p_digest:"synthetic terms",
+    p_signers:[{role:"Customer",email:fixture.guestEmail,hash,url:"http://127.0.0.1/signing/test"}],
+  });
+  try {
+    const issued = first(must(await issue(1))) as AppRecord;
+    must(await db.from("app_records").update({customer_id:fixture.ids.other}).eq("id",booking.id));
+    assert.match((await issue(issued.version)).error?.message ?? "",/customer changed/i);
+    assert.equal(must(await db.rpc("app_venue_signing_code",{
+      p_token:hash,p_proof:proof,p_text:"Synthetic verification",
+    })),"queued");
+    assert.equal(must(await db.rpc("app_finish_venue_signing",{
+      p_token:hash,p_proof:proof,p_name:"Synthetic Signer",p_decline:false,
+    })),"recorded");
+    const signed = first(must(await db.from("app_records").select("status,data").eq("id",agreement.id).single()));
+    assert.equal(signed.status,"signed");
+    assert.equal(signed.data.application_status,"needs_review");
+    assert.equal(first(must(await db.from("app_records").select("status").eq("id",booking.id).single())).status,"proposed");
+    assert.deepEqual(must(await db.from("app_records").select("id").eq("parent_id",booking.id).eq("kind","invoice")),[]);
+  } finally {
+    must(await db.from("app_venue_signers").delete().eq("agreement_id",agreement.id));
+    must(await db.from("app_messages").delete().eq("record_id",agreement.id));
+    must(await db.from("app_records").delete().eq("parent_id",booking.id));
+    must(await db.from("app_records").delete().eq("id",booking.id));
+  }
+  console.log("✓ Signing records the issued agreement without applying it to a reassigned booking");
+}
+
+{
   const phone = "+14155550116";
   const initialStop = "2026-11-27T10:00:00Z";
   const event = (active:boolean, occurredAt:string|null) => ({
