@@ -20,6 +20,7 @@ export type AppRecord = {
   status: string;
   data: RecordData;
   customer_id: string | null;
+  customer_revision: number;
   location_id: string | null;
   assignee_id: string | null;
   parent_id: string | null;

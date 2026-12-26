@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { admin,first,must } from "./database";
-import { newToken,portalRecord,tokenHash } from "./intake";
+import { newToken,portalRecord,savePortalLink } from "./intake";
 import { queueMessage } from "./messages";
 import type { AppRecord,Profile } from "./model";
 import { numberValue,stringValue } from "./model";
@@ -29,8 +29,7 @@ export async function venueInvoiceLink(sourceToken:string,id:string) {
     throw new AppError("This invoice is unavailable.",404);
   }
   const token=newToken();
-  must(await db.from("app_portal_links").insert({token_hash:tokenHash(token),record_id:invoice.id,
-    expires_at:new Date(Date.now()+20*60000).toISOString()}));
+  await savePortalLink(db,invoice,token,new Date(Date.now()+20*60000).toISOString());
   return {url:"/portal/"+token};
 }
 

@@ -30,6 +30,37 @@ assert.ok(unauthorized.error,"Authenticated customers cannot directly invoke pri
 console.log("✓ Migrations, authentication, row access, and restricted RPCs");
 
 {
+  const item = first(must(await db.from("app_records").insert({
+    kind:"inquiry",title:"Synthetic link ownership check",status:"new",customer_id:fixture.ids.member,
+  }).select("*").single())) as AppRecord;
+  const expires = new Date(Date.now()+3600000).toISOString();
+  const issue = (revision:number) => db.from("app_portal_links").insert({
+    record_id:item.id,token_hash:randomUUID(),expires_at:expires,customer_revision:revision,
+  });
+  const reassign = async (customer:string) => first(must(await db.from("app_records")
+    .update({customer_id:customer}).eq("id",item.id).select("customer_revision").single())).customer_revision;
+  const activeLinks = async () => must(await db.from("app_portal_links").select("token_hash").eq("record_id",item.id)
+    .gt("expires_at",new Date().toISOString())) ?? [];
+  try {
+    must(await issue(item.customer_revision));
+    assert.equal((await activeLinks()).length,1);
+    const next = await reassign(fixture.ids.other);
+    assert.equal((await activeLinks()).length,0);
+    must(await issue(next));
+    assert.equal((await activeLinks()).length,1);
+    const returned = await reassign(fixture.ids.member);
+    assert.ok(returned > next && next > item.customer_revision);
+    assert.equal((await activeLinks()).length,0);
+    assert.match((await issue(item.customer_revision)).error?.message ?? "",/STALE:/);
+    must(await issue(returned));
+    assert.equal((await activeLinks()).length,1);
+  } finally {
+    must(await db.from("app_records").delete().eq("id",item.id));
+  }
+  console.log("✓ Guest links expire on customer changes and stay expired after a second reassignment");
+}
+
+{
   const phone = "+14155550116";
   const initialStop = "2026-11-27T10:00:00Z";
   const event = (active:boolean, occurredAt:string|null) => ({

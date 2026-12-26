@@ -43,7 +43,7 @@ export const vendorFields = new Set(["starts_at","ends_at","resolution"]);
 export const vendorStatuses = new Set(["scheduled","in_progress","completed"]);
 
 type Prepared = {
-  row: Omit<AppRecord,"created_at"|"updated_at">;
+  row: Omit<AppRecord,"created_at"|"updated_at"|"customer_revision">;
   resources: string[];
   quantity: number;
   credit: string | null;
