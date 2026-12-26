@@ -92,7 +92,7 @@ function inputValue(value: unknown): FieldValue {
   return null;
 }
 
-export async function submitIntake(input: IntakeInput) {
+export async function submitIntake(input: IntakeInput, profile:Profile|null) {
   const db = admin();
   const mode = modeFor(input.mode);
   const entity = entityFor(mode.kind);
@@ -152,6 +152,7 @@ export async function submitIntake(input: IntakeInput) {
   }
 
   let status = mode.status;
+  let verifiedCustomer = profile?.role === "customer" ? profile.customer_id : null;
   if (mode.pass && input.passToken) {
     const pass = await portalRecord(db,input.passToken);
     if (pass.kind !== "pass" || pass.status !== "active" || !pass.customer_id) throw new AppError("This pass is not active.");
@@ -161,6 +162,7 @@ export async function submitIntake(input: IntakeInput) {
     }
     data.pass = pass.id;
     data.customer = pass.customer_id;
+    verifiedCustomer = pass.customer_id;
     data.amount = "0";
   }
   if (mode.kind === "enrollment" && offer && !data.pass && offer.amount_cents > 0) status = "payment_due";
@@ -175,7 +177,9 @@ export async function submitIntake(input: IntakeInput) {
   const run = async (nextStatus: string) => {
     const prepared = await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status:nextStatus,data});
     return first(must(await db.rpc("app_create_intake",{
-      p_key:input.requestId,p_bucket:fingerprint,p_contact:{name:input.name,email:input.email,phone,sms_consent:input.smsConsent},
+      p_key:input.requestId,p_bucket:fingerprint,p_contact:{
+        name:input.name,email:input.email,phone,sms_consent:input.smsConsent,verified_customer_id:verifiedCustomer,
+      },
       p_row:prepared.row,p_resources:prepared.resources,p_quantity:prepared.quantity,p_credit:prepared.credit,
       p_token_hash:tokenHash(token),p_token_expires:new Date(Date.now()+30*86400000).toISOString(),
     })) as AppRecord | AppRecord[]);
@@ -188,7 +192,7 @@ export async function submitIntake(input: IntakeInput) {
       row = await run("waitlisted");
     } else throw error;
   }
-  return {portal:"/portal/"+token,status:row.status,id:row.id};
+  return {portal:"/portal/"+token,status:row.status,id:row.id,row};
 }
 
 export async function portalView(db: AdminClient, row: AppRecord): Promise<PortalView> {

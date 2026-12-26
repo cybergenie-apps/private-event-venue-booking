@@ -28,6 +28,7 @@ Self-hostable private-event sales, schedules, proposals, and event orders. Start
 ## Daily work
 
 - Capture public inquiries and fixed-package holds. Track lead source, guest count, location, space, and follow-up.
+- Review new guest contacts before attaching their inquiries to an existing customer. A signed-in customer can submit using the email on their linked contact.
 - Convert inquiries to events. Hold one or more spaces against a shared calendar, prepare menus and packages, and coordinate setup, food service, and event tasks.
 - Share itemized proposals with taxes, fees, contracts, and customer acceptance. Record the typed name and time in the activity log. Collect a deposit or remaining balance through Stripe and print a banquet event order with linked work.
 - Track active inquiries, held dates, confirmed events, booked payments, and recurring work from the workspace and reports.

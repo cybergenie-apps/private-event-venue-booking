@@ -288,6 +288,42 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
   throw new Error("Unknown application workflow");
 });
 
+testWithGuest("public inquiries keep a separate contact until customer ownership is verified",async ({page,guest})=>{
+  const body={mode:"inquiry",requestId:randomUUID(),name:"Synthetic returning guest",email:fixture.guestEmail,
+    data:{guests:18,starts_at:localInput(fixture.unusedAt,zone),ends_at:localInput(fixture.unusedEnd,zone)}};
+  const first=await guest.request.post("/api/intake",{data:body});
+  expect(first.status()).toBe(201);
+  const received=await first.json() as {id:string;portal:string};
+  const retry=await guest.request.post("/api/intake",{data:body});
+  expect(retry.status()).toBe(201);
+  expect((await retry.json()).id).toBe(received.id);
+
+  const portalParams={params:{token:received.portal.split("/").at(-1)!}};
+  expect((await guest.request.get("/api/portal",portalParams)).ok()).toBeTruthy();
+  await signIn(page);
+  await signIn(guest,fixture.guestEmail);
+  const records=async (actor:Page)=>{
+    const reply=await actor.request.get("/api/workspace");
+    expect(reply.ok()).toBeTruthy();
+    return (await reply.json()).records as AppRecord[];
+  };
+  const pending=(await records(page)).find(row=>row.id===received.id)!;
+  expect(!!pending.customer_id && pending.customer_id!==fixture.ids.member).toBe(true);
+  expect((await records(guest)).some(row=>row.id===received.id)).toBe(false);
+
+  const verified=await guest.request.post("/api/intake",{data:{...body,requestId:randomUUID()}});
+  expect(verified.status()).toBe(201);
+  const verifiedId=(await verified.json()).id;
+  expect((await records(guest)).find(row=>row.id===verifiedId)?.customer_id).toBe(fixture.ids.member);
+
+  const associated=await page.request.post("/api/record",{data:{
+    id:pending.id,kind:pending.kind,title:pending.title,version:pending.version,data:{customer:fixture.ids.member},
+  }});
+  expect(associated.ok()).toBeTruthy();
+  expect((await records(guest)).some(row=>row.id===received.id)).toBe(true);
+  expect((await guest.request.get("/api/portal",portalParams)).status()).toBe(404);
+});
+
 test("venue prep templates create the event tasks once",async ({page}) => {
   await signIn(page);
   await chooseRow(page,"event","Harbor team dinner");
