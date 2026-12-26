@@ -2,6 +2,13 @@ import Link from "next/link";
 import { PublicHeader } from "@/components/branding";
 import { Glyph } from "@/components/ui";
 import { definition } from "@/lib/definition";
+import { publicAlternates } from "@/lib/public-metadata";
+
+export const metadata = {
+  title:"Private Event Venue Booking | Cyber Genie",
+  description:definition.summary,
+  alternates:publicAlternates("/"),
+};
 
 export default function Home() {
   return <>

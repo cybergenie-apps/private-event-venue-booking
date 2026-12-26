@@ -5,6 +5,13 @@ import { defaultZone } from "@/lib/records";
 import { admin } from "@/lib/database";
 import { stringValue } from "@/lib/model";
 import { publishedRoomVenue } from "@/lib/venue-availability";
+import { publicAlternates } from "@/lib/public-metadata";
+
+export const metadata = {
+  title:"Request a Private Event | Venue Booking",
+  description:"Share your preferred date, guest count, and event plans, or reserve a published venue package.",
+  alternates:publicAlternates("/request"),
+};
 
 export default async function RequestPage({searchParams}:{searchParams:Promise<{mode?:string;offer?:string;pass?:string;space?:string;location?:string;starts?:string;ends?:string;guests?:string}>}) {
   const params = await searchParams;

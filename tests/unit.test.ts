@@ -13,8 +13,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assertReader } from "../lib/records";
+import { publicAlternates } from "../lib/public-metadata";
 
 const app:AppDefinition = definition;
+test("public canonicals use only the configured HTTPS origin and entry path", () => {
+  const configured="https://venue.example.test:8443/old?mode=package";
+  assert.deepEqual(publicAlternates("/",configured),{canonical:"https://venue.example.test:8443/"});
+  assert.deepEqual(publicAlternates("/request",configured),{canonical:"https://venue.example.test:8443/request"});
+  assert.equal(publicAlternates("/","http://127.0.0.1:3000"),undefined);
+  assert.equal(publicAlternates("/",""),undefined);
+});
+
 test("demo mode rejects hosted configuration before creating a Supabase client", (t) => {
   const settings = {
     APP_URL: "http://127.0.0.1:3000",
