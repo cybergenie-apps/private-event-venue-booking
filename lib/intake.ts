@@ -1,8 +1,8 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Intake, AppRecord, FieldValue, Profile, PublicOffer, PortalView, RecordData } from "./model";
-import { labelFor, numberValue, stringValue } from "./model";
+import { labelFor, numberValue, publishedInvoiceStates, stringValue } from "./model";
 import { admin, first, must, type AdminClient } from "./database";
-import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
+import { assertOperator, assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
 import { allowedPayments } from "./payment-rules";
 
@@ -59,7 +59,8 @@ export async function portalRecord(db: AdminClient, token: string) {
     .eq("token_hash",tokenHash(token)).gt("expires_at",new Date().toISOString()).maybeSingle()) as
     {customer_revision:number;record:AppRecord|null}|null;
   const row = link?.record;
-  if (!row || row.kind === "task" || row.customer_revision !== link.customer_revision) {
+  if (!row || row.kind === "task" || row.customer_revision !== link.customer_revision ||
+      (row.kind === "invoice" && !publishedInvoiceStates.includes(row.status))) {
     throw new AppError("This link is missing or expired. Ask the business for a new link.",404,"NOT_FOUND");
   }
   return row;
@@ -72,11 +73,14 @@ export async function savePortalLink(db:AdminClient, row:AppRecord, token:string
 }
 
 export async function createPortalLink(profile: Profile, id: string) {
+  assertOperator(profile);
   const db = admin();
   const row = await recordById(db,id);
   assertReader(profile,row);
-  if (profile.role === "vendor") throw new AppError("A manager can share a customer link.",403,"ACCESS");
   if (row.kind === "task" || entityFor(row.kind).section !== "operations") throw new AppError("Choose a workflow record to share.");
+  if (row.kind === "invoice" && !publishedInvoiceStates.includes(row.status)) {
+    throw new AppError("Publish this invoice before creating a customer link.",409,"STATUS");
+  }
   const token = newToken();
   const expires = new Date(Date.now() + 30*86400000).toISOString();
   await savePortalLink(db,row,token,expires);
@@ -209,7 +213,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   data.payment_status = row.data.payment_status ?? null;
   const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
     .select("id,title,status,amount_cents,data").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
-    .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
+    .in("status",publishedInvoiceStates).order("created_at")) as AppRecord[] : [];
   return {
     invoices:invoices.map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),

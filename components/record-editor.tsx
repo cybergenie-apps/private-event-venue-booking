@@ -7,7 +7,7 @@ import { FloorPlanEditor } from "./venue-floorplan";
 import { EventTasks } from "./event-tasks";
 import { RepeatEvent } from "./repeat-event";
 import type { AppRecord, Charge, Conversion, Entity, EventRow, FileRow, MessageRow, PaymentPurpose, PortalView, Profile, RecordDraft } from "@/lib/model";
-import { allowedStates, isOperator, labelFor, numberValue, stringValue } from "@/lib/model";
+import { allowedStates, isOperator, labelFor, numberValue, publishedInvoiceStates, stringValue } from "@/lib/model";
 import { allowedPayments } from "@/lib/payment-rules";
 import { OfflineReceipts } from "./offline-receipts";
 import { IssueVenueInvoice,VenueInstallmentPreview } from "./venue-operations";
@@ -248,11 +248,11 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
         {record.kind==="event"?<VenueInstallmentPreview event={record} records={records} onOpen={onOpen}/>:null}
         {record.kind==="event" && ["owner","manager"].includes(profile.role)?
           <VenueBatchReceipts event={record} records={records} zone={timeZone} reload={reload}/>:null}
-        <section><h3>Customer link</h3><p>Share a link to this item, its status, and any available approvals or payments.</p>
+        {record.kind!=="invoice" || publishedInvoiceStates.includes(record.status) ? <section><h3>Customer link</h3><p>Share a link to this item, its status, and any available approvals or payments.</p>
           <div className="actions"><button className="button primary" disabled={busy} onClick={makeShare}><Glyph name="right" size={16}/> Create customer link</button>
             {share ? <Link className="button subtle" href={share} target="_blank">Open customer link</Link>:null}</div>
           {share ? <input aria-label="Customer link" className="share-url" readOnly value={share}/>:null}
-        </section>
+        </section>:null}
         {["owner","manager"].includes(profile.role) && ["invoice","sale","pass","reservation"].includes(record.kind) &&
           ((record.kind !== "pass" || record.data.period === "once") || detail?.payments.some(payment => payment.tender && payment.tender !== "stripe"))
           ? <OfflineReceipts record={record} payments={detail?.payments ?? []} zone={timeZone}

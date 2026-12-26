@@ -6,7 +6,7 @@ const zEmail = z.email();
 import { definition as appDefinition } from "./definition";
 import { admin, first, must, type AdminClient } from "./database";
 import type { AppDefinition, AppRecord, Entity, FieldValue, Profile, RecordData, RecordDraft } from "./model";
-import { allowedStates, canView, closedStates, isOperator, numberValue, stringValue, valueArray } from "./model";
+import { allowedStates, canView, closedStates, isOperator, numberValue, publishedInvoiceStates, stringValue, valueArray } from "./model";
 import { AppError, assertZone, fieldToDraft, normalizeDraft, parse, taskTitles, totalAmount, uuid } from "./validation";
 
 export const definition: AppDefinition = appDefinition;
@@ -25,7 +25,10 @@ export async function recordById(db: AdminClient, id: string) {
 }
 
 export function assertReader(profile: Profile, record: AppRecord) {
-  if (profile.role === "customer" && record.kind === "task") throw new AppError("This record could not be found.",404,"NOT_FOUND");
+  if (profile.role === "customer" && (record.kind === "task" ||
+      (record.kind === "invoice" && !publishedInvoiceStates.includes(record.status)))) {
+    throw new AppError("This record could not be found.",404,"NOT_FOUND");
+  }
   if (!canView(profile,record) && !(profile.role === "staff" && profile.location_id === record.id && record.kind === "location")) {
     throw new AppError("This record could not be found.",404,"NOT_FOUND");
   }
@@ -365,7 +368,8 @@ export async function listWorkspace(profile: Profile) {
   if (profile.role === "vendor") query = query.eq("assignee_id",profile.id);
   if (profile.role === "customer") {
     if (!profile.customer_id) return [];
-    query = query.neq("kind","task").or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
+    query = query.neq("kind","task").or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id)
+      .or("kind.neq.invoice,status.in.(" + publishedInvoiceStates.join(",") + ")");
   }
   if (profile.role === "staff" && profile.location_id) {
     query = query.or("location_id.eq." + profile.location_id + ",id.eq." + profile.location_id);

@@ -412,6 +412,43 @@ test("one venue receipt allocates to two invoices and reverses as one entry",asy
   expect((await checked.json())[0].reversed_at).toBeTruthy();
 });
 
+testWithGuest("only staff can share published invoices and customers cannot see scheduled invoices",async ({page,guest,request})=>{
+  const {admin,first,must}=await import("../../lib/database");
+  const db=admin();
+  const invoice=first(must(await db.from("app_records").insert({
+    kind:"invoice",title:"Synthetic scheduled invoice",status:"scheduled",customer_id:fixture.ids.member,
+    location_id:fixture.ids.site,parent_id:fixture.ids.primary,amount_cents:2500,data:{due_on:"2099-01-01"},
+  }).select("id").single()));
+  try {
+    await signIn(page);
+    await signIn(guest,fixture.guestEmail);
+    const details="/api/record?id="+invoice.id;
+    const body={data:{id:invoice.id}};
+    const customerRecords=async () => {
+      const workspace=await guest.request.get("/api/workspace");
+      expect(workspace.ok()).toBeTruthy();
+      return (await workspace.json()).records as AppRecord[];
+    };
+    expect((await page.request.get(details)).ok()).toBeTruthy();
+    expect((await page.request.post("/api/share",body)).status()).toBe(409);
+    expect((await guest.request.get(details)).status()).toBe(404);
+    expect((await customerRecords()).some(row=>row.id===invoice.id)).toBe(false);
+
+    must(await db.from("app_records").update({status:"open"}).eq("id",invoice.id));
+    expect((await guest.request.get(details)).ok()).toBeTruthy();
+    expect((await customerRecords()).some(row=>row.id===invoice.id)).toBe(true);
+    expect((await guest.request.post("/api/share",body)).status()).toBe(403);
+    const issued=await page.request.post("/api/share",body);
+    expect(issued.ok()).toBeTruthy();
+    const url=(await issued.json()).url as string;
+    const opening=await request.get("/api/portal",{params:{token:url.split("/").at(-1)!}});
+    expect(opening.ok()).toBeTruthy();
+    expect(await opening.json()).toMatchObject({status:"open",amount_cents:2500});
+  } finally {
+    must(await db.from("app_records").delete().eq("id",invoice.id));
+  }
+});
+
 testWithGuest("published room search hands off the inquiry and calendar subscriptions can be revoked",async ({page,guest})=>{
   await signIn(page);
   const snapshot=await page.request.get("/api/workspace");

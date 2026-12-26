@@ -3,7 +3,7 @@ import { taskTitles } from "../lib/validation";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { definition } from "../lib/definition";
-import type { AppDefinition, Entity } from "../lib/model";
+import type { AppDefinition, AppRecord, Entity, Profile } from "../lib/model";
 import { allowedPayments } from "../lib/payment-rules";
 import { csvCell, readCsv } from "../lib/csv";
 import { e164, localInput, moneyCents, normalizeDraft, toInstant, totalAmount } from "../lib/validation";
@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { assertReader } from "../lib/records";
 
 const app:AppDefinition = definition;
 test("demo mode rejects hosted configuration before creating a Supabase client", (t) => {
@@ -105,6 +106,21 @@ test("deposit and balance rules use posted payments and exclude expired holds", 
   const row = {status:"accepted",amount_cents:1500,hold_until:null,data:{deposit:300,paid_cents:300}};
   assert.deepEqual(allowedPayments(entity,row).map(({amount})=>amount),[1200]);
   assert.equal(allowedPayments(entity,{...row,hold_until:"2000-01-01T00:00:00Z"}).length,0);
+});
+test("scheduled invoices stay staff-only until published", () => {
+  const customer:Profile = {id:"member",name:"Test customer",role:"customer",customer_id:"contact",location_id:null,active:true};
+  const manager:Profile = {...customer,id:"operator",role:"manager",customer_id:null};
+  const invoice:AppRecord = {
+    id:"invoice",kind:"invoice",title:"Test invoice",status:"scheduled",data:{},
+    customer_id:"contact",customer_revision:0,location_id:null,assignee_id:null,parent_id:null,
+    starts_at:null,ends_at:null,hold_until:null,amount_cents:2500,version:1,created_at:"",updated_at:"",
+  };
+  assert.doesNotThrow(() => assertReader(manager,invoice));
+  assert.throws(() => assertReader(customer,invoice),/not be found/);
+  for (const status of ["open","overdue","paid"]) {
+    assert.doesNotThrow(() => assertReader(customer,{...invoice,status}));
+    assert.throws(() => assertReader({...customer,customer_id:"unrelated"},{...invoice,status}),/not be found/);
+  }
 });
 test("phone numbers normalize country codes for transactional consent", () => {
   assert.equal(e164("(415) 555-0101"),"+14155550101");
