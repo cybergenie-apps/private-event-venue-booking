@@ -22,8 +22,8 @@ export function first<T>(data: T | T[]): NonNullable<T> {
 }
 
 export function publicConfig() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  // Read the runtime environment so Next.js cannot substitute build-time public settings.
+  const {NEXT_PUBLIC_SUPABASE_URL:url,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:key} = process.env;
   if (!url || !key) throw new AppError("Set the Supabase URL and publishable key. See the deployment guide.",503,"CONFIG");
   if (process.env.INTEGRATIONS_MODE === "demo" && (!isLoopbackHttpUrl(process.env.APP_URL) ||
       !isLoopbackHttpUrl(url) || process.env.VERCEL_ENV === "production")) {
