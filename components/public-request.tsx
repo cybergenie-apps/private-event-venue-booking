@@ -56,7 +56,9 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,roomZon
     try {
       const result = await requestJson<{portal:string}>("intake",{
         requestId:requestId.current,mode:mode.key,offer:offer || undefined,name,email,phone,smsConsent:consent,
-        data:{...withDefaults,...(mode.kind==="inquiry"?{location:data.location,requested_spaces:data.requested_spaces}:{})},waitlist,passToken:mode.pass ? pass : undefined,
+        data:{...withDefaults,...(mode.kind==="inquiry"?{
+          location:data.location,requested_spaces:data.requested_spaces,room_timezone:data.location ? roomZone : undefined,
+        }:{})},waitlist,passToken:mode.pass ? pass : undefined,
       });
       if (file) {
         try { await sendFile(file,{token:result.portal.split("/").at(-1)}); }

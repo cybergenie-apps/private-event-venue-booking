@@ -116,6 +116,7 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
     if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
     data.location=(await publishedRoomVenue(db,data.requested_spaces[0],stringValue(data.location)||undefined)).id;
   }else if(mode.kind==="inquiry") delete data.location;
+  const expectedRoomZone=mode.kind==="inquiry"&&data.location ? stringValue(input.data.room_timezone) : "";
   if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
     throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");
   }
@@ -176,6 +177,9 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
   if (input.smsConsent && !phone) throw new AppError("Enter a mobile number to receive text updates.");
   const run = async (nextStatus: string) => {
     const prepared = await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status:nextStatus,data});
+    if (expectedRoomZone && prepared.row.data.timezone!==expectedRoomZone) {
+      throw new AppError("The venue time zone changed. Review the times before sending a general inquiry.",409,"ROOM_UNAVAILABLE");
+    }
     return first(must(await db.rpc("app_create_intake",{
       p_key:input.requestId,p_bucket:fingerprint,p_contact:{
         name:input.name,email:input.email,phone,sms_consent:input.smsConsent,verified_customer_id:verifiedCustomer,

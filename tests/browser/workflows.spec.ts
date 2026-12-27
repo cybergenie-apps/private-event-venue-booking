@@ -569,7 +569,7 @@ testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",as
     kind:"location",title:"Eastern test venue",status:"active",data:{timezone:venueZone},
   }});
   expect(venue.ok()).toBeTruthy();
-  const {id:location}=await venue.json() as {id:string};
+  const {id:location,title:venueTitle,version:venueVersion}=await venue.json() as AppRecord;
   const room=await page.request.post("/api/record",{data:{
     kind:"space",title:"Eastern test room",status:"active",data:{location,guest_capacity:30,capacity:1,public:true},
   }});
@@ -612,10 +612,21 @@ testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",as
   await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
 
   await guest.goto(handoff);
+  await contact(guest,"Synthetic guest with a changed time zone",uniqueEmail("changed-zone"));
+  const changedZone=await page.request.post("/api/record",{data:{
+    id:location,kind:"location",title:venueTitle,version:venueVersion,data:{timezone:"America/Chicago"},
+  }});
+  expect(changedZone.ok()).toBeTruthy();
+  const send=guest.getByRole("button",{name:"Send inquiry",exact:true});
+  await send.click();
+  await expect(guest.getByRole("alert").filter({hasText:"The venue time zone changed"})).toBeVisible();
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+
+  await guest.goto(handoff);
   await contact(guest,"Synthetic guest with a changed room",uniqueEmail("changed-room"));
   const withdrawn=await page.request.post("/api/record",{data:{id:space,kind:"space",title,version,data:{public:false}}});
   expect(withdrawn.ok()).toBeTruthy();
-  const send=guest.getByRole("button",{name:"Send inquiry",exact:true});
   await send.click();
   await expect(roomAlert).toContainText("Review the times before sending a general inquiry.");
   await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
