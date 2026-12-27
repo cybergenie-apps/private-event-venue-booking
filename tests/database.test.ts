@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { admin, first, integrationsMode, must, publicConfig } from "../lib/database";
 import { definition } from "../lib/definition";
-import type { AppRecord, Charge } from "../lib/model";
+import type { AppRecord, Charge, Profile } from "../lib/model";
+import { saveRecord } from "../lib/records";
 import { loadDemoEnv } from "../scripts/demo-env.mjs";
 
 loadDemoEnv();
@@ -66,10 +67,10 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
     location_id:fixture.ids.site,starts_at:fixture.unusedAt,ends_at:fixture.unusedEnd,amount_cents:50000,
     data:{spaces:[fixture.ids.space],deposit:10000},
   }).select("id").single()));
-  const agreement = first(must(await db.from("app_records").insert({
-    kind:"agreement",title:"Synthetic customer agreement",status:"draft",parent_id:booking.id,
-    customer_id:fixture.ids.member,
-  }).select("id").single()));
+  const operator=first(must(await db.from("app_profiles").select("*").eq("role","owner").limit(1))) as Profile;
+  const agreement = await saveRecord({
+    kind:"agreement",title:"Synthetic customer agreement",data:{event:booking.id,terms:"Synthetic terms"},
+  },operator);
   const hash = randomUUID();
   const proof = randomUUID();
   const issue = (version:number) => db.rpc("app_send_venue_agreement",{
@@ -77,9 +78,11 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
     p_signers:[{role:"Customer",email:fixture.guestEmail,hash,url:"http://127.0.0.1/signing/test"}],
   });
   try {
-    const issued = first(must(await issue(1))) as AppRecord;
+    const issued = first(must(await issue(agreement.version))) as AppRecord;
     must(await db.from("app_records").update({customer_id:fixture.ids.other}).eq("id",booking.id));
-    assert.match((await issue(issued.version)).error?.message ?? "",/customer changed/i);
+    const saved=await saveRecord({id:issued.id,kind:issued.kind,title:issued.title,version:issued.version},operator);
+    assert.equal(saved.customer_id,fixture.ids.member,"Saving an issued agreement keeps its original customer");
+    assert.match((await issue(saved.version)).error?.message ?? "",/customer changed/i);
     assert.equal(must(await db.rpc("app_venue_signing_code",{
       p_token:hash,p_proof:proof,p_text:"Synthetic verification",
     })),"queued");
