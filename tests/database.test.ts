@@ -43,8 +43,11 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
   });
   const reassign = async (customer:string) => first(must(await db.from("app_records")
     .update({customer_id:customer}).eq("id",item.id).select("customer_revision").single())).customer_revision;
-  const activeLinks = async () => must(await db.from("app_portal_links").select("token_hash").eq("record_id",item.id)
-    .gt("expires_at",new Date().toISOString())) ?? [];
+  const activeLinks = async () => {
+    const links=must(await db.from("app_portal_links").select("expires_at").eq("record_id",item.id)) ?? [];
+    const now=Date.now();
+    return links.filter(link=>Date.parse(link.expires_at)>now);
+  };
   const message=(revision:number)=>db.rpc("app_record_portal_message",{
     p_record:item.id,p_revision:revision,p_message:"Synthetic message",
   });
