@@ -24,7 +24,7 @@ export default defineConfig({
   },
   webServer:{
     command:`npm run ${server} -- --hostname ${host} --port ${url.port || "80"}`,
-    url:url.origin+"/api/health",timeout:120000,reuseExistingServer:false,
+    wait:{stdout:/Ready in/},timeout:120000,reuseExistingServer:false,
     stdout:"pipe",stderr:"pipe",
   },
 });
