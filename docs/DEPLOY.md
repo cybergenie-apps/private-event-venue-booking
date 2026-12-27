@@ -75,6 +75,8 @@ For a first install, create a new Supabase project. The migration files in `supa
 
 The `20261226231530_bind_customer_links` migration expires previously issued guest links. Use **Customer tools** to issue replacements for active bookings and invoices. A new link also expires if the record it opens changes customers.
 
+Pending invitations issued before `20261226231540_bind_agreement_issuance` can still record signatures on their issued agreements. Staff review any resulting booking change before applying it.
+
 #### Configure Twilio
 
 1. Use a number you control in the Twilio account for this installation. Set the E.164 number in `TWILIO_PHONE_NUMBER` and its owning account SID in `TWILIO_ACCOUNT_SID`. For business texts, complete the applicable sender registration. For U.S. 10DLC, associate the number with the Messaging Service for the approved campaign. [Twilio sender registration](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc)
