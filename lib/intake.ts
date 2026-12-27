@@ -98,7 +98,7 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
   const mode = modeFor(input.mode);
   const entity = entityFor(mode.kind);
   const data = Object.fromEntries(Object.entries(input.data).filter(([key]) => mode.fields.includes(key)));
-  const offer = input.offer ? await recordById(db,input.offer) : null;
+  const offer = mode.catalog && input.offer ? await recordById(db,input.offer) : null;
   if (mode.catalog && (!offer || !publicRow(offer,mode))) {
     throw new AppError("Choose an available option from this list.",409,"OFFER");
   }

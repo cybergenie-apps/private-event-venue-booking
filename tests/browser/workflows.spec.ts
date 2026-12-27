@@ -289,7 +289,7 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
 });
 
 testWithGuest("public inquiries keep a separate contact until customer ownership is verified",async ({page,guest})=>{
-  const body={mode:"inquiry",requestId:randomUUID(),name:"Synthetic returning guest",email:fixture.guestEmail,
+  const body={mode:"inquiry",offer:fixture.ids.offer,requestId:randomUUID(),name:"Synthetic returning guest",email:fixture.guestEmail,
     data:{guests:18,starts_at:localInput(fixture.unusedAt,zone),ends_at:localInput(fixture.unusedEnd,zone)}};
   const first=await guest.request.post("/api/intake",{data:body});
   expect(first.status()).toBe(201);
@@ -299,7 +299,9 @@ testWithGuest("public inquiries keep a separate contact until customer ownership
   expect((await retry.json()).id).toBe(received.id);
 
   const portalParams={params:{token:received.portal.split("/").at(-1)!}};
-  expect((await guest.request.get("/api/portal",portalParams)).ok()).toBeTruthy();
+  const portal=await guest.request.get("/api/portal",portalParams);
+  expect(portal.ok()).toBeTruthy();
+  expect(await portal.json()).toMatchObject({title:"Inquiry from Synthetic returning guest"});
   await signIn(page);
   await signIn(guest,fixture.guestEmail);
   const records=async (actor:Page)=>{
@@ -322,6 +324,35 @@ testWithGuest("public inquiries keep a separate contact until customer ownership
   expect(associated.ok()).toBeTruthy();
   expect((await records(guest)).some(row=>row.id===received.id)).toBe(true);
   expect((await guest.request.get("/api/portal",portalParams)).status()).toBe(404);
+});
+
+testWithGuest("an anonymous package request keeps its own contact and deposit",async ({page,guest})=>{
+  const later=(value:string)=>localInput(new Date(Date.parse(value)+45*86400000).toISOString(),zone);
+  await guest.goto("/request?mode=package&offer="+fixture.ids.offer);
+  await expect(guest.getByRole("radio",{name:/Supper Club Package/})).toBeChecked();
+  await contact(guest,"Synthetic package guest",fixture.guestEmail);
+  await guest.getByLabel("Starts at",{exact:true}).fill(later(fixture.unusedAt));
+  await guest.getByLabel("Ends at",{exact:true}).fill(later(fixture.unusedEnd));
+  await guest.getByRole("button",{name:"Hold this package"}).click();
+  await expect(guest).toHaveURL(/\/portal\//);
+  const token=new URL(guest.url()).pathname.split("/").at(-1)!;
+  const portal=await guest.request.get("/api/portal",{params:{token}});
+  expect(portal.ok()).toBeTruthy();
+  const proposal=await portal.json() as {id:string;status:string};
+  expect(proposal.status).toBe("proposed");
+  await accept(guest,"Accept proposal");
+  await expect(guest.getByRole("heading",{name:"Booking invoices"})).toBeVisible();
+
+  await signIn(page);
+  const staff=await page.request.get("/api/workspace");
+  expect(staff.ok()).toBeTruthy();
+  const rows=(await staff.json()).records as AppRecord[];
+  const booking=rows.find(row=>row.id===proposal.id);
+  expect(booking?.customer_id).toBeTruthy();
+  expect(booking?.customer_id).not.toBe(fixture.ids.member);
+  expect(rows.find(row=>row.kind==="invoice" && row.parent_id===proposal.id)).toMatchObject({
+    customer_id:booking?.customer_id,amount_cents:30000,
+  });
 });
 
 test("venue prep templates create the event tasks once",async ({page}) => {
