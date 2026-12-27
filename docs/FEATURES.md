@@ -103,7 +103,7 @@ Create **Run sheet** items for setup, arrivals and service. Set each item relati
 
 ## Website booking widget
 
-Edit a location and list the HTTPS website origins allowed to frame its booking widget. Copy the embed snippet from that record. The widget shows published options from the location and links to the app to finish booking. Room inquiries carry the selected dates and venue time zone into the form. Capacity and price are checked again during booking.
+Edit a location and list the HTTPS website origins allowed to frame its booking widget. Copy the embed snippet from that record. The widget shows published options from the location and links to the app to finish booking. Room inquiries carry the selected dates and venue time zone into the form. If the room is no longer published at that venue, review the times before sending a general inquiry. Capacity and price are checked again during booking.
 
 ## Sign an agreement or addendum
 

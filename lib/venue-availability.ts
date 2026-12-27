@@ -6,9 +6,10 @@ import { assertOperator,assertReader,defaultZone,recordById } from "./records";
 import { AppError,parse,toInstant,uuid } from "./validation";
 import { roomSections,roomWindow } from "./room-policy";
 
-export async function publishedRoomVenue(db:AdminClient,roomId:string) {
+export async function publishedRoomVenue(db:AdminClient,roomId:string,expectedVenue?:string) {
   const room=await recordById(db,roomId);
-  if (room.kind!=="space" || room.status!=="active" || room.data.public!==true || !room.location_id) {
+  if (room.kind!=="space" || room.status!=="active" || room.data.public!==true || !room.location_id ||
+      (expectedVenue && room.location_id!==expectedVenue)) {
     throw new AppError("This room is no longer published.",409);
   }
   const venue=await recordById(db,room.location_id);

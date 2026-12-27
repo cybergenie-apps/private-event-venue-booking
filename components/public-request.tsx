@@ -14,8 +14,9 @@ type CatalogResponse = {
   options:{id:string;kind:string;activity:string;title:string;amount:number}[];
 };
 
-export function PublicRequest({initialMode,initialOffer,pass,defaultZone,roomZone,initialData}:{
+export function PublicRequest({initialMode,initialOffer,pass,defaultZone,roomZone,initialData,initialError}:{
   initialMode?:string;initialOffer?:string;pass?:string;defaultZone:string;roomZone?:string;initialData?:Record<string,unknown>;
+  initialError?:string;
 }) {
   const router = useRouter();
   const [mode,setMode] = useState<Intake>(app.intake.find((item) => item.key === initialMode) ?? app.intake[0]);
@@ -29,7 +30,7 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,roomZon
   const [data,setData] = useState<Record<string,unknown>>(initialData??{});
   const [file,setFile] = useState<File|null>(null);
   const [busy,setBusy] = useState(false);
-  const [error,setError] = useState("");
+  const [error,setError] = useState(initialError??"");
   const [savedLink,setSavedLink] = useState("");
   const requestId = useRef<string|null>(null);
   useEffect(() => {

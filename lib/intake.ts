@@ -112,7 +112,7 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
 
   if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
     if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
-    data.location=(await publishedRoomVenue(db,data.requested_spaces[0])).id;
+    data.location=(await publishedRoomVenue(db,data.requested_spaces[0],stringValue(data.location)||undefined)).id;
   }else if(mode.kind==="inquiry") delete data.location;
   if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
     throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");

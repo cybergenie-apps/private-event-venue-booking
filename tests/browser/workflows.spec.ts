@@ -586,6 +586,13 @@ testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",as
   expect(saved.data.timezone).toBe(venueZone);
   expect(Date.parse(saved.starts_at)).toBe(instant(fixture.unusedAt).valueOf());
   expect(Date.parse(saved.ends_at)).toBe(instant(fixture.unusedEnd).valueOf());
+
+  const {id:space}=await room.json() as {id:string};
+  await guest.goto("/request?"+new URLSearchParams({mode:"inquiry",location:fixture.ids.site,space,starts,ends,guests:"12"}));
+  await expect(guest.getByRole("alert")).toContainText("This room is no longer available.");
+  await expect(guest.getByText("Room and date carried over from availability search.")).toHaveCount(0);
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
 });
 
 test("room calendars include combined bookings on both sides of local midnight",async ({page})=>{
@@ -760,7 +767,7 @@ testWithGuest("weekly room bookings skip conflicts and the same request can be r
   const {records}=await (await page.request.get("/api/workspace")).json() as {records:AppRecord[]};
   const copies=records.filter(row=>row.id!==original.id&&row.title===original.title);
   expect(copies).toHaveLength(1);
-  expect(copies[0].starts_at!.slice(0,19)).toBe(available.startsAt.slice(0,19));
+  expect(Date.parse(copies[0].starts_at!)).toBe(Date.parse(available.startsAt));
   expect(copies[0].amount_cents).toBe(0);
   expect(copies[0].data.contract??"").toBe("");
   const wouldDoubleBook=await page.request.post("/api/record",{data:{kind:"event",title:"Conflicting follow-up",status:"confirmed",
