@@ -7,7 +7,7 @@ import { FloorPlanEditor } from "./venue-floorplan";
 import { EventTasks } from "./event-tasks";
 import { RepeatEvent } from "./repeat-event";
 import type { AppRecord, Charge, Conversion, Entity, EventRow, FileRow, MessageRow, PaymentPurpose, PortalView, Profile, RecordDraft } from "@/lib/model";
-import { allowedStates, isOperator, labelFor, numberValue, stringValue } from "@/lib/model";
+import { allowedStates, isOperator, labelFor, numberValue, publishedInvoiceStates, stringValue } from "@/lib/model";
 import { allowedPayments } from "@/lib/payment-rules";
 import { OfflineReceipts } from "./offline-receipts";
 import { IssueVenueInvoice,VenueInstallmentPreview } from "./venue-operations";
@@ -50,6 +50,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
   const [billingAction,setBillingAction] = useState<"pause"|"resume"|"cancel"|null>(null);
   const [refundAmount,setRefundAmount] = useState("");
   const operator = isOperator(profile);
+  const canShare = record?.kind !== "invoice" || publishedInvoiceStates.includes(record.status);
   const editable = operator || profile.role === "vendor" && record?.kind === "ticket";
   const refZone = records.find(({id}) => id === data.location)?.data.timezone ?? record?.data.timezone;
   const timeZone = stringValue(refZone) || zone;
@@ -248,11 +249,11 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
         {record.kind==="event"?<VenueInstallmentPreview event={record} records={records} onOpen={onOpen}/>:null}
         {record.kind==="event" && ["owner","manager"].includes(profile.role)?
           <VenueBatchReceipts event={record} records={records} zone={timeZone} reload={reload}/>:null}
-        <section><h3>Customer link</h3><p>Share a link to this item, its status, and any available approvals or payments.</p>
+        {canShare ? <section><h3>Customer link</h3><p>Share a link to this item, its status, and any available approvals or payments.</p>
           <div className="actions"><button className="button primary" disabled={busy} onClick={makeShare}><Glyph name="right" size={16}/> Create customer link</button>
             {share ? <Link className="button subtle" href={share} target="_blank">Open customer link</Link>:null}</div>
           {share ? <input aria-label="Customer link" className="share-url" readOnly value={share}/>:null}
-        </section>
+        </section>:null}
         {["owner","manager"].includes(profile.role) && ["invoice","sale","pass","reservation"].includes(record.kind) &&
           ((record.kind !== "pass" || record.data.period === "once") || detail?.payments.some(payment => payment.tender && payment.tender !== "stripe"))
           ? <OfflineReceipts record={record} payments={detail?.payments ?? []} zone={timeZone}
@@ -300,7 +301,7 @@ export function RecordEditor({entity,record,initial,records,people,profile,zone,
               <label className="field wide"><span>Subject</span><input name="subject" defaultValue={"Update on "+record.title} required maxLength={150}/></label>
               <label className="field wide"><span>Message</span><textarea name="body" required rows={3} maxLength={3200}/>
                 <small>SMS is limited to 1,600 characters including the customer link and opt-out text.</small></label>
-              <label className="toggle-line wide"><input name="link" type="checkbox" defaultChecked/><span>Include customer link</span></label>
+              {canShare ? <label className="toggle-line wide"><input name="link" type="checkbox" defaultChecked/><span>Include customer link</span></label>:null}
             </div>
             <div className="actions"><button className="button primary" disabled={busy||!record.customer_id} type="submit">Queue message</button>
               {mode==="demo"?<button type="button" className="button subtle" disabled={busy} onClick={()=>{

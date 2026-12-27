@@ -1,10 +1,11 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Intake, AppRecord, FieldValue, Profile, PublicOffer, PortalView, RecordData } from "./model";
-import { labelFor, numberValue, stringValue } from "./model";
+import { labelFor, numberValue, publishedInvoiceStates, stringValue } from "./model";
 import { admin, first, must, type AdminClient } from "./database";
-import { assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
+import { assertOperator, assertReader, copiedValue, defaultZone, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
 import { allowedPayments } from "./payment-rules";
+import { publishedRoomVenue } from "./venue-availability";
 
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 export const newToken = () => randomBytes(32).toString("base64url");
@@ -55,23 +56,37 @@ export async function publicCatalog() {
 
 export async function portalRecord(db: AdminClient, token: string) {
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(token)) throw new AppError("This link is missing or expired.",404,"NOT_FOUND");
-  const link = must(await db.from("app_portal_links").select("record_id").eq("token_hash",tokenHash(token))
-    .gt("expires_at",new Date().toISOString()).maybeSingle()) as {record_id:string}|null;
-  if (!link) throw new AppError("This link is missing or expired. Ask the business for a new link.",404,"NOT_FOUND");
-  const row = await recordById(db,link.record_id);
-  if (row.kind === "task") throw new AppError("This link is missing or expired.",404,"NOT_FOUND");
+  const link = must(await db.from("app_portal_links").select("customer_revision,record:app_records(*)")
+    .eq("token_hash",tokenHash(token)).gt("expires_at",new Date().toISOString()).maybeSingle()) as
+    {customer_revision:number;record:AppRecord|null}|null;
+  const row = link?.record;
+  if (!row || row.kind === "task" || row.customer_revision !== link.customer_revision ||
+      (row.kind === "invoice" && !publishedInvoiceStates.includes(row.status))) {
+    throw new AppError("This link is missing or expired. Ask the business for a new link.",404,"NOT_FOUND");
+  }
   return row;
 }
 
+export async function savePortalLink(db:AdminClient, row:AppRecord, token:string, expires:string,
+  source?:Pick<AppRecord,"id"|"customer_revision">) {
+  if (row.kind === "invoice" && !publishedInvoiceStates.includes(row.status)) {
+    throw new AppError("Publish this invoice before creating a customer link.",409,"STATUS");
+  }
+  must(await db.rpc("app_issue_portal_link",{
+    p_hash:tokenHash(token),p_record:row.id,p_revision:row.customer_revision,p_expires:expires,
+    p_source:source?.id??null,p_source_revision:source?.customer_revision??null,
+  }));
+}
+
 export async function createPortalLink(profile: Profile, id: string) {
+  assertOperator(profile);
   const db = admin();
   const row = await recordById(db,id);
   assertReader(profile,row);
-  if (profile.role === "vendor") throw new AppError("A manager can share a customer link.",403,"ACCESS");
   if (row.kind === "task" || entityFor(row.kind).section !== "operations") throw new AppError("Choose a workflow record to share.");
   const token = newToken();
   const expires = new Date(Date.now() + 30*86400000).toISOString();
-  must(await db.from("app_portal_links").insert({token_hash:tokenHash(token),record_id:row.id,expires_at:expires}));
+  await savePortalLink(db,row,token,expires);
   return {url:"/portal/" + token,expires};
 }
 
@@ -80,12 +95,18 @@ function inputValue(value: unknown): FieldValue {
   return null;
 }
 
-export async function submitIntake(input: IntakeInput) {
+function assertRoomTimeZone(expected:string,actual:string) {
+  if (expected && expected!==actual) {
+    throw new AppError("The venue time zone changed. Review the times before sending a general inquiry.",409,"ROOM_UNAVAILABLE");
+  }
+}
+
+export async function submitIntake(input: IntakeInput, profile:Profile|null) {
   const db = admin();
   const mode = modeFor(input.mode);
   const entity = entityFor(mode.kind);
   const data = Object.fromEntries(Object.entries(input.data).filter(([key]) => mode.fields.includes(key)));
-  const offer = input.offer ? await recordById(db,input.offer) : null;
+  const offer = mode.catalog && input.offer ? await recordById(db,input.offer) : null;
   if (mode.catalog && (!offer || !publicRow(offer,mode))) {
     throw new AppError("Choose an available option from this list.",409,"OFFER");
   }
@@ -97,12 +118,12 @@ export async function submitIntake(input: IntakeInput) {
     }
   }
 
+  const expectedRoomZone=stringValue(input.data.room_timezone);
   if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
     if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
-    const room=await recordById(db,data.requested_spaces[0]);
-    if(room.kind!=="space"||room.status!=="active"||room.data.public!==true||!room.location_id)
-      throw new AppError("This room is no longer published.",409);
-    data.location=room.location_id;
+    const venue=await publishedRoomVenue(db,data.requested_spaces[0],stringValue(data.location)||undefined);
+    assertRoomTimeZone(expectedRoomZone,stringValue(venue.data.timezone)||defaultZone);
+    data.location=venue.id;
   }else if(mode.kind==="inquiry") delete data.location;
   if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
     throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");
@@ -140,6 +161,7 @@ export async function submitIntake(input: IntakeInput) {
   }
 
   let status = mode.status;
+  let verifiedCustomer = profile?.role === "customer" ? profile.customer_id : null;
   if (mode.pass && input.passToken) {
     const pass = await portalRecord(db,input.passToken);
     if (pass.kind !== "pass" || pass.status !== "active" || !pass.customer_id) throw new AppError("This pass is not active.");
@@ -149,6 +171,7 @@ export async function submitIntake(input: IntakeInput) {
     }
     data.pass = pass.id;
     data.customer = pass.customer_id;
+    verifiedCustomer = pass.customer_id;
     data.amount = "0";
   }
   if (mode.kind === "enrollment" && offer && !data.pass && offer.amount_cents > 0) status = "payment_due";
@@ -162,8 +185,11 @@ export async function submitIntake(input: IntakeInput) {
   if (input.smsConsent && !phone) throw new AppError("Enter a mobile number to receive text updates.");
   const run = async (nextStatus: string) => {
     const prepared = await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status:nextStatus,data});
+    if (mode.kind==="inquiry" && data.location) assertRoomTimeZone(expectedRoomZone,stringValue(prepared.row.data.timezone));
     return first(must(await db.rpc("app_create_intake",{
-      p_key:input.requestId,p_bucket:fingerprint,p_contact:{name:input.name,email:input.email,phone,sms_consent:input.smsConsent},
+      p_key:input.requestId,p_bucket:fingerprint,p_contact:{
+        name:input.name,email:input.email,phone,sms_consent:input.smsConsent,verified_customer_id:verifiedCustomer,
+      },
       p_row:prepared.row,p_resources:prepared.resources,p_quantity:prepared.quantity,p_credit:prepared.credit,
       p_token_hash:tokenHash(token),p_token_expires:new Date(Date.now()+30*86400000).toISOString(),
     })) as AppRecord | AppRecord[]);
@@ -176,7 +202,7 @@ export async function submitIntake(input: IntakeInput) {
       row = await run("waitlisted");
     } else throw error;
   }
-  return {portal:"/portal/"+token,status:row.status,id:row.id};
+  return {portal:"/portal/"+token,status:row.status,id:row.id,row};
 }
 
 export async function portalView(db: AdminClient, row: AppRecord): Promise<PortalView> {
@@ -201,7 +227,7 @@ export async function portalView(db: AdminClient, row: AppRecord): Promise<Porta
   data.payment_status = row.data.payment_status ?? null;
   const invoices = row.kind==="event" && row.customer_id ? must(await db.from("app_records")
     .select("id,title,status,amount_cents,data").eq("parent_id",row.id).eq("kind","invoice").eq("customer_id",row.customer_id)
-    .in("status",["open","overdue","paid"]).order("created_at")) as AppRecord[] : [];
+    .in("status",publishedInvoiceStates).order("created_at")) as AppRecord[] : [];
   return {
     invoices:invoices.map(invoice=>({id:invoice.id,title:invoice.title,status:invoice.status,
       balance:Math.max(0,invoice.amount_cents-numberValue(invoice.data.paid_cents))})),
@@ -230,7 +256,7 @@ export async function portalAction(token: string, command: "accept"|"cancel"|"wa
         data:{reservation:row.id,customer:row.customer_id,location:row.location_id,details:text}});
       await writePrepared(db,prepared,undefined,{origin:"guest"});
     } else {
-      must(await db.from("app_events").insert({record_id:row.id,type:"guest_message",detail:{message:text}}));
+      must(await db.rpc("app_record_portal_message",{p_record:row.id,p_revision:row.customer_revision,p_message:text}));
     }
     return {message:"Your message was shared."};
   }

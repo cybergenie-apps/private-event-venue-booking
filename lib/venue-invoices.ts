@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { admin,first,must } from "./database";
-import { newToken,portalRecord,tokenHash } from "./intake";
+import { newToken,portalRecord,savePortalLink } from "./intake";
 import { queueMessage } from "./messages";
 import type { AppRecord,Profile } from "./model";
-import { numberValue,stringValue } from "./model";
+import { numberValue,publishedInvoiceStates,stringValue } from "./model";
 import { assertOperator,assertReader,defaultZone,recordById } from "./records";
 import { AppError,moneyCents,parse,uuid } from "./validation";
 
@@ -25,12 +25,11 @@ export async function venueInvoiceLink(sourceToken:string,id:string) {
   const event=await portalRecord(db,sourceToken);
   const invoice=await recordById(db,id);
   if (event.kind!=="event" || invoice.kind!=="invoice" || invoice.parent_id!==event.id ||
-    event.customer_id!==invoice.customer_id || !["open","overdue","paid"].includes(invoice.status)) {
+    event.customer_id!==invoice.customer_id || !publishedInvoiceStates.includes(invoice.status)) {
     throw new AppError("This invoice is unavailable.",404);
   }
   const token=newToken();
-  must(await db.from("app_portal_links").insert({token_hash:tokenHash(token),record_id:invoice.id,
-    expires_at:new Date(Date.now()+20*60000).toISOString()}));
+  await savePortalLink(db,invoice,token,new Date(Date.now()+20*60000).toISOString(),event);
   return {url:"/portal/"+token};
 }
 

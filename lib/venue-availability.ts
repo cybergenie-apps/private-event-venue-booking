@@ -1,10 +1,24 @@
 import { z } from "zod";
-import { admin,must } from "./database";
+import { admin,must,type AdminClient } from "./database";
 import type { AppRecord,Profile } from "./model";
 import { numberValue,stringValue } from "./model";
 import { assertOperator,assertReader,defaultZone,recordById } from "./records";
 import { AppError,parse,toInstant,uuid } from "./validation";
 import { roomSections,roomWindow } from "./room-policy";
+
+export async function publishedRoomVenue(db:AdminClient,roomId:string,expectedVenue?:string) {
+  try {
+    const room=await recordById(db,roomId);
+    if (room.kind==="space" && room.status==="active" && room.data.public===true && room.location_id &&
+        (!expectedVenue || room.location_id===expectedVenue)) {
+      const venue=await recordById(db,room.location_id);
+      if (venue.kind==="location" && venue.status==="active") return venue;
+    }
+  } catch (error) {
+    if (!(error instanceof AppError && error.code==="NOT_FOUND")) throw error;
+  }
+  throw new AppError("This room is no longer available. Review the times before sending a general inquiry.",409,"ROOM_UNAVAILABLE");
+}
 
 export async function findVenueSpaces(profile:Profile|null,input:unknown) {
   if(profile) assertOperator(profile);

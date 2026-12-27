@@ -3,12 +3,80 @@ import { taskTitles } from "../lib/validation";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { definition } from "../lib/definition";
-import type { AppDefinition, Entity } from "../lib/model";
+import type { AppDefinition, AppRecord, Entity, Profile } from "../lib/model";
 import { allowedPayments } from "../lib/payment-rules";
 import { csvCell, readCsv } from "../lib/csv";
 import { e164, localInput, moneyCents, normalizeDraft, toInstant, totalAmount } from "../lib/validation";
+import { admin, integrationsMode, publicConfig } from "../lib/database";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { assertReader, visibleRecord } from "../lib/records";
+import { publicAlternates } from "../lib/public-metadata";
+import { savePortalLink } from "../lib/intake";
+import type { AdminClient } from "../lib/database";
 
 const app:AppDefinition = definition;
+test("public canonicals use only the configured HTTPS origin and entry path", () => {
+  const configured="https://venue.example.test:8443/old?mode=package";
+  assert.deepEqual(publicAlternates("/",configured),{canonical:"https://venue.example.test:8443/"});
+  assert.deepEqual(publicAlternates("/request",configured),{canonical:"https://venue.example.test:8443/request"});
+  assert.equal(publicAlternates("/","http://127.0.0.1:3000"),undefined);
+  assert.equal(publicAlternates("/",""),undefined);
+});
+
+test("demo mode rejects hosted configuration before creating a Supabase client", (t) => {
+  const settings = {
+    APP_URL: "http://127.0.0.1:3000",
+    NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid",
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "synthetic-public",
+    SUPABASE_SERVICE_ROLE_KEY: "synthetic-service",
+    INTEGRATIONS_MODE: "demo",
+    VERCEL_ENV: "",
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env,settings);
+  assert.throws(publicConfig,/loopback/);
+  assert.throws(admin,/loopback/);
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
+  assert.equal(integrationsMode(),"demo");
+  assert.equal(publicConfig().url,"http://127.0.0.1:54321");
+  process.env.APP_URL = "https://venue.example.invalid";
+  assert.throws(publicConfig,/loopback/);
+  process.env.INTEGRATIONS_MODE = "disabled";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = settings.NEXT_PUBLIC_SUPABASE_URL;
+  assert.equal(publicConfig().url,settings.NEXT_PUBLIC_SUPABASE_URL);
+});
+
+test("local startup rejects a conflicting live mode before launching Supabase", (t) => {
+  const directory = mkdtempSync(join(tmpdir(),"venue-demo-test-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const result = spawnSync(process.execPath,[resolve("scripts/local.mjs")],{
+    cwd:directory,env:{...process.env,INTEGRATIONS_MODE:"live"},encoding:"utf8",
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Unset INTEGRATIONS_MODE/);
+  assert.doesNotMatch(result.stdout,/Starting local Supabase/);
+});
+
+test("fresh demo startup rejects an inherited service key before launching Supabase", (t) => {
+  const directory = mkdtempSync(join(tmpdir(),"venue-demo-key-test-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const result = spawnSync(process.execPath,[resolve("scripts/local.mjs")],{
+    cwd:directory,env:{NODE_ENV:"test",SUPABASE_SERVICE_ROLE_KEY:"synthetic-export"},encoding:"utf8",
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Unset SUPABASE_SERVICE_ROLE_KEY/);
+  assert.doesNotMatch(result.stdout,/Starting local Supabase/);
+});
+
 test("vertical forms and transitions only reference supported business records", () => {
   const kinds = new Set(app.entities.map(({key})=>key));
   assert.equal(kinds.size,app.entities.length);
@@ -60,6 +128,28 @@ test("deposit and balance rules use posted payments and exclude expired holds", 
   const row = {status:"accepted",amount_cents:1500,hold_until:null,data:{deposit:300,paid_cents:300}};
   assert.deepEqual(allowedPayments(entity,row).map(({amount})=>amount),[1200]);
   assert.equal(allowedPayments(entity,{...row,hold_until:"2000-01-01T00:00:00Z"}).length,0);
+});
+test("scheduled invoices stay staff-only until published", () => {
+  const customer:Profile = {id:"member",name:"Test customer",role:"customer",customer_id:"contact",location_id:null,active:true};
+  const manager:Profile = {...customer,id:"operator",role:"manager",customer_id:null};
+  const invoice:AppRecord = {
+    id:"invoice",kind:"invoice",title:"Test invoice",status:"scheduled",data:{},
+    customer_id:"contact",customer_revision:0,location_id:null,assignee_id:null,parent_id:null,
+    starts_at:null,ends_at:null,hold_until:null,amount_cents:2500,version:1,created_at:"",updated_at:"",
+  };
+  assert.doesNotThrow(() => assertReader(manager,invoice));
+  assert.throws(() => assertReader(customer,invoice),/not be found/);
+  for (const status of ["open","overdue","paid"]) {
+    assert.doesNotThrow(() => assertReader(customer,{...invoice,status}));
+    assert.throws(() => assertReader({...customer,customer_id:"unrelated"},{...invoice,status}),/not be found/);
+  }
+  assert.equal("customer_revision" in visibleRecord(customer,{...invoice,status:"open"}),false);
+});
+
+test("unpublished invoice links are rejected before writing a grant", async () => {
+  const db={rpc:()=>assert.fail("An unpublished invoice must not create a grant")} as unknown as AdminClient;
+  const invoice={kind:"invoice",status:"scheduled"} as AppRecord;
+  await assert.rejects(savePortalLink(db,invoice,"synthetic-token","2099-01-01"),/Publish this invoice/);
 });
 test("phone numbers normalize country codes for transactional consent", () => {
   assert.equal(e164("(415) 555-0101"),"+14155550101");

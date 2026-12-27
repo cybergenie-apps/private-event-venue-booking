@@ -6,7 +6,7 @@ const zEmail = z.email();
 import { definition as appDefinition } from "./definition";
 import { admin, first, must, type AdminClient } from "./database";
 import type { AppDefinition, AppRecord, Entity, FieldValue, Profile, RecordData, RecordDraft } from "./model";
-import { allowedStates, canView, closedStates, isOperator, numberValue, stringValue, valueArray } from "./model";
+import { allowedStates, canView, closedStates, isOperator, numberValue, publishedInvoiceStates, stringValue, valueArray } from "./model";
 import { AppError, assertZone, fieldToDraft, normalizeDraft, parse, taskTitles, totalAmount, uuid } from "./validation";
 
 export const definition: AppDefinition = appDefinition;
@@ -25,7 +25,10 @@ export async function recordById(db: AdminClient, id: string) {
 }
 
 export function assertReader(profile: Profile, record: AppRecord) {
-  if (profile.role === "customer" && record.kind === "task") throw new AppError("This record could not be found.",404,"NOT_FOUND");
+  if (profile.role === "customer" && (record.kind === "task" ||
+      (record.kind === "invoice" && !publishedInvoiceStates.includes(record.status)))) {
+    throw new AppError("This record could not be found.",404,"NOT_FOUND");
+  }
   if (!canView(profile,record) && !(profile.role === "staff" && profile.location_id === record.id && record.kind === "location")) {
     throw new AppError("This record could not be found.",404,"NOT_FOUND");
   }
@@ -43,7 +46,7 @@ export const vendorFields = new Set(["starts_at","ends_at","resolution"]);
 export const vendorStatuses = new Set(["scheduled","in_progress","completed"]);
 
 type Prepared = {
-  row: Omit<AppRecord,"created_at"|"updated_at">;
+  row: Omit<AppRecord,"created_at"|"updated_at"|"customer_revision">;
   resources: string[];
   quantity: number;
   credit: string | null;
@@ -174,7 +177,8 @@ export async function prepareRecord(
   const location = occurrence?.location_id ?? referenceId(data.location) ?? parent?.location_id ??
     (profileLocation || null);
   const customer = entity.key === "task" ? null :
-    referenceId(data.customer) ?? parent?.customer_id ?? (entity.key === "customer" ? null : previous?.customer_id ?? null);
+    entity.key === "agreement" && previous?.data.document_hash ? previous.customer_id :
+      referenceId(data.customer) ?? parent?.customer_id ?? (entity.key === "customer" ? null : previous?.customer_id ?? null);
   if (profileLocation && location !== profileLocation && previous?.id !== profileLocation) {
     throw new AppError("Choose your assigned location.",403,"ACCESS");
   }
@@ -365,7 +369,8 @@ export async function listWorkspace(profile: Profile) {
   if (profile.role === "vendor") query = query.eq("assignee_id",profile.id);
   if (profile.role === "customer") {
     if (!profile.customer_id) return [];
-    query = query.neq("kind","task").or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id);
+    query = query.neq("kind","task").or("customer_id.eq." + profile.customer_id + ",id.eq." + profile.customer_id)
+      .or("kind.neq.invoice,status.in.(" + publishedInvoiceStates.join(",") + ")");
   }
   if (profile.role === "staff" && profile.location_id) {
     query = query.or("location_id.eq." + profile.location_id + ",id.eq." + profile.location_id);
@@ -374,13 +379,17 @@ export async function listWorkspace(profile: Profile) {
   return rows.map((row) => visibleRecord(profile,row));
 }
 
-export function visibleRecord(profile: Profile,row:AppRecord):AppRecord {
+export function visibleRecord(profile: Profile,row:AppRecord):Omit<AppRecord,"customer_revision"> {
   if (isOperator(profile)) return row;
   const fields = profile.role === "vendor" ? new Set([
     ...entityFor(row.kind).expose ?? [],"entry_notes","availability","resolution","timezone",
   ]) : new Set([...entityFor(row.kind).expose ?? [],"payment_status","paid_cents","timezone"]);
   if (row.kind === "customer") fields.add("email");
-  return {...row, data:Object.fromEntries(Object.entries(row.data).filter(([key]) => fields.has(key)))};
+  const {id,kind,title,status,customer_id,location_id,assignee_id,parent_id,
+    starts_at,ends_at,hold_until,amount_cents,version,created_at,updated_at} = row;
+  const data=Object.fromEntries(Object.entries(row.data).filter(([key]) => fields.has(key)));
+  return {id,kind,title,status,data,customer_id,location_id,assignee_id,parent_id,
+    starts_at,ends_at,hold_until,amount_cents,version,created_at,updated_at};
 }
 
 export function draftFor(entity: Entity, kind: string, data: Record<string, FieldValue>, title: string): RecordDraft {

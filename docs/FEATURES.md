@@ -28,6 +28,7 @@ Self-hostable private-event sales, schedules, proposals, and event orders. Start
 ## Daily work
 
 - Capture public inquiries and fixed-package holds. Track lead source, guest count, location, space, and follow-up.
+- Review new guest contacts before attaching their inquiries to an existing customer. A signed-in customer can submit using the email on their linked contact.
 - Convert inquiries to events. Hold one or more spaces against a shared calendar, prepare menus and packages, and coordinate setup, food service, and event tasks.
 - Share itemized proposals with taxes, fees, contracts, and customer acceptance. Record the typed name and time in the activity log. Collect a deposit or remaining balance through Stripe and print a banquet event order with linked work.
 - Track active inquiries, held dates, confirmed events, booked payments, and recurring work from the workspace and reports.
@@ -102,13 +103,15 @@ Create **Run sheet** items for setup, arrivals and service. Set each item relati
 
 ## Website booking widget
 
-Edit a location and list the HTTPS website origins allowed to frame its booking widget. Copy the embed snippet from that record. The widget shows published options from the location and links to the app to finish booking. Capacity and price are checked again during booking.
+Edit a location and list the HTTPS website origins allowed to frame its booking widget. Copy the embed snippet from that record. The widget shows published options from the location and links to the app to finish booking. Room inquiries carry the selected dates and venue time zone into the form. If the room is no longer published at that venue, review the times before sending a general inquiry. Capacity and price are checked again during booking.
 
 ## Sign an agreement or addendum
 
 Create an **Agreement** linked to an event and enter the exact terms to be signed. Optionally enter a separate venue countersigner. Select **Email signing invitations**. Signers open their individual link, request a one-time code sent to the invited address, and accept the displayed terms using their name.
 
 A signed version keeps its terms and document reference and can be printed or saved as PDF. Use an addendum for changes. Once all signers accept, proposed schedule changes are saved through the space capacity check. Conflicts are flagged for review.
+
+Issue a new agreement if the booking changes customers or an invited email address changes. A pending agreement for an earlier customer can still retain its signature history. Any booking changes from that agreement go to staff review.
 
 ## Tentative holds, installments and equipment
 

@@ -1,5 +1,5 @@
 import { admin, appOrigin, integrationsMode, must } from "./database";
-import { newToken, tokenHash } from "./intake";
+import { newToken, savePortalLink } from "./intake";
 import type { AppRecord, MessageRow, Profile } from "./model";
 import { labelFor, stringValue } from "./model";
 import { assertOperator, assertReader, definition, recordById } from "./records";
@@ -36,13 +36,7 @@ export async function queueMessage(
       throw new AppError("SMS can contain up to 1,600 characters including the customer link and opt-out text.");
     }
   }
-  if (token) {
-    must(await db.from("app_portal_links").insert({
-      token_hash: tokenHash(token),
-      record_id: row.id,
-      expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
-    }));
-  }
+  if (token) await savePortalLink(db,row,token,new Date(Date.now() + 30 * 86400000).toISOString());
   const fields = {record_id:row.id,channel:input.channel,recipient,subject:input.subject,body:body.slice(0,4000),
     due_at:input.due ?? new Date().toISOString(),dedup_key:input.dedup ?? null,invoice_due:input.invoiceDue ?? null,expected_hold:input.expectedHold??null};
   if (input.dedup) must(await db.from("app_messages").upsert(fields,{onConflict:"dedup_key",ignoreDuplicates:true}));

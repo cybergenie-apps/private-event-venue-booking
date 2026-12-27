@@ -12,6 +12,7 @@ export type Profile = {
 export type LineItem = { description: string; quantity: number; unit_cents: number };
 export type FieldValue = string | number | boolean | string[] | LineItem[] | null;
 export type RecordData = Record<string, FieldValue>;
+export const publishedInvoiceStates:readonly string[] = ["open","overdue","paid"];
 
 export type AppRecord = {
   id: string;
@@ -20,6 +21,7 @@ export type AppRecord = {
   status: string;
   data: RecordData;
   customer_id: string | null;
+  customer_revision: number;
   location_id: string | null;
   assignee_id: string | null;
   parent_id: string | null;

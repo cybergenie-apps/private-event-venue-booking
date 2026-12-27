@@ -1,13 +1,37 @@
 import { PublicHeader } from "@/components/branding";
 import { PublicRequest } from "@/components/public-request";
-import { uuid } from "@/lib/validation";
+import { AppError, uuid } from "@/lib/validation";
 import { defaultZone } from "@/lib/records";
+import { admin } from "@/lib/database";
+import { stringValue } from "@/lib/model";
+import { publishedRoomVenue } from "@/lib/venue-availability";
+import { publicAlternates } from "@/lib/public-metadata";
+
+export const metadata = {
+  title:"Request a Private Event | Venue Booking",
+  description:"Share your preferred date, guest count, and event plans, or reserve a published venue package.",
+  alternates:publicAlternates("/request"),
+};
 
 export default async function RequestPage({searchParams}:{searchParams:Promise<{mode?:string;offer?:string;pass?:string;space?:string;location?:string;starts?:string;ends?:string;guests?:string}>}) {
   const params = await searchParams;
   const location=uuid.safeParse(params.location);
   const space=uuid.safeParse(params.space);
-  const initialData=params.mode==="inquiry"&&space.success&&location.success?
-    {location:location.data,requested_spaces:[space.data],starts_at:params.starts??"",ends_at:params.ends??"",guests:params.guests??"20"}:{};
-  return <><PublicHeader/><PublicRequest initialMode={params.mode} initialOffer={params.offer} pass={params.pass} defaultZone={defaultZone} initialData={initialData}/></>;
+  let initialData:Record<string,unknown>|undefined;
+  let roomZone:string|undefined;
+  let initialError:string|undefined;
+  if (params.mode==="inquiry" && space.success && location.success) {
+    initialData={starts_at:params.starts??"",ends_at:params.ends??"",guests:params.guests??"20"};
+    try {
+      const venue=await publishedRoomVenue(admin(),space.data,location.data);
+      initialData.location=venue.id;
+      initialData.requested_spaces=[space.data];
+      roomZone=stringValue(venue.data.timezone)||defaultZone;
+    } catch (error) {
+      if (!(error instanceof AppError && error.code==="ROOM_UNAVAILABLE")) throw error;
+      initialError=error.message;
+    }
+  }
+  return <><PublicHeader/><PublicRequest initialMode={params.mode} initialOffer={params.offer} pass={params.pass}
+    defaultZone={defaultZone} roomZone={roomZone} initialData={initialData} initialError={initialError}/></>;
 }

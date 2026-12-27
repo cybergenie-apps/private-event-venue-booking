@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { loadEnvFile } from "node:process";
 import { createClient } from "@supabase/supabase-js";
 import { admin, first, integrationsMode, must, publicConfig } from "../lib/database";
 import { definition } from "../lib/definition";
-import type { AppRecord, Charge } from "../lib/model";
+import type { AppRecord, Charge, Profile } from "../lib/model";
+import { saveRecord } from "../lib/records";
+import { loadDemoEnv } from "../scripts/demo-env.mjs";
 
-loadEnvFile(".env.local");
+loadDemoEnv();
 assert.equal(integrationsMode(),"demo","Tests require a loopback database with synthetic data.");
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
   ids:Record<string,string>;ownerEmail:string;guestEmail:string;scopedEmail:string;password:string;
@@ -28,6 +29,100 @@ assert.ok((await anon.from("app_records").select("id")).error,"Anonymous callers
 const unauthorized = await guest.rpc("app_save_record",{p_actor:null,p_row:{id:randomUUID(),kind:"job",title:"Guest write",status:"new"}});
 assert.ok(unauthorized.error,"Authenticated customers cannot directly invoke privileged mutation.");
 console.log("✓ Migrations, authentication, row access, and restricted RPCs");
+
+{
+  const item = first(must(await db.from("app_records").insert({
+    kind:"event",title:"Synthetic link ownership check",status:"proposed",customer_id:fixture.ids.member,
+  }).select("*").single())) as AppRecord;
+  const invoice=first(must(await db.from("app_records").insert({
+    kind:"invoice",title:"Synthetic linked invoice",status:"open",customer_id:fixture.ids.member,parent_id:item.id,
+  }).select("id,customer_revision").single()));
+  const expires = new Date(Date.now()+3600000).toISOString();
+  const issue = (revision:number) => db.from("app_portal_links").insert({
+    record_id:item.id,token_hash:randomUUID(),expires_at:expires,customer_revision:revision,
+  });
+  const reassign = async (customer:string) => first(must(await db.from("app_records")
+    .update({customer_id:customer}).eq("id",item.id).select("customer_revision").single())).customer_revision;
+  const activeLinks = async () => {
+    const links=must(await db.from("app_portal_links").select("expires_at").eq("record_id",item.id)) ?? [];
+    const now=Date.now();
+    return links.filter(link=>Date.parse(link.expires_at)>now);
+  };
+  const message=(revision:number)=>db.rpc("app_record_portal_message",{
+    p_record:item.id,p_revision:revision,p_message:"Synthetic message",
+  });
+  const linkedInvoice=(revision:number)=>db.rpc("app_issue_portal_link",{
+    p_record:invoice.id,p_revision:invoice.customer_revision,p_hash:randomUUID(),p_expires:expires,
+    p_source:item.id,p_source_revision:revision,
+  });
+  try {
+    must(await issue(item.customer_revision));
+    assert.equal((await activeLinks()).length,1);
+    assert.ok((await guest.rpc("app_record_portal_message",{
+      p_record:item.id,p_revision:item.customer_revision,p_message:"Synthetic message",
+    })).error);
+    must(await message(item.customer_revision));
+    must(await linkedInvoice(item.customer_revision));
+    const next = await reassign(fixture.ids.other);
+    assert.equal((await activeLinks()).length,0);
+    assert.match((await message(item.customer_revision)).error?.message ?? "",/STALE:/);
+    assert.match((await linkedInvoice(item.customer_revision)).error?.message ?? "",/STALE:/);
+    must(await issue(next));
+    assert.equal((await activeLinks()).length,1);
+    const returned = await reassign(fixture.ids.member);
+    assert.ok(returned > next && next > item.customer_revision);
+    assert.equal((await activeLinks()).length,0);
+    assert.match((await issue(item.customer_revision)).error?.message ?? "",/STALE:/);
+    must(await issue(returned));
+    assert.equal((await activeLinks()).length,1);
+  } finally {
+    must(await db.from("app_records").delete().eq("id",invoice.id));
+    must(await db.from("app_records").delete().eq("id",item.id));
+  }
+  console.log("✓ Guest grants, messages, and invoice-link creation follow current booking ownership");
+}
+
+{
+  const booking = first(must(await db.from("app_records").insert({
+    kind:"event",title:"Synthetic agreement handoff",status:"proposed",customer_id:fixture.ids.member,
+    location_id:fixture.ids.site,starts_at:fixture.unusedAt,ends_at:fixture.unusedEnd,amount_cents:50000,
+    data:{spaces:[fixture.ids.space],deposit:10000},
+  }).select("id").single()));
+  const operator=first(must(await db.from("app_profiles").select("*").eq("role","owner").limit(1))) as Profile;
+  const agreement = await saveRecord({
+    kind:"agreement",title:"Synthetic customer agreement",data:{event:booking.id,terms:"Synthetic terms"},
+  },operator);
+  const hash = randomUUID();
+  const proof = randomUUID();
+  const issue = (version:number) => db.rpc("app_send_venue_agreement",{
+    p_agreement:agreement.id,p_actor:null,p_version:version,p_digest:"synthetic terms",
+    p_signers:[{role:"Customer",email:fixture.guestEmail,hash,url:"http://127.0.0.1/signing/test"}],
+  });
+  try {
+    const issued = first(must(await issue(agreement.version))) as AppRecord;
+    must(await db.from("app_records").update({customer_id:fixture.ids.other}).eq("id",booking.id));
+    const saved=await saveRecord({id:issued.id,kind:issued.kind,title:issued.title,version:issued.version},operator);
+    assert.equal(saved.customer_id,fixture.ids.member,"Saving an issued agreement keeps its original customer");
+    assert.match((await issue(saved.version)).error?.message ?? "",/customer changed/i);
+    assert.equal(must(await db.rpc("app_venue_signing_code",{
+      p_token:hash,p_proof:proof,p_text:"Synthetic verification",
+    })),"queued");
+    assert.equal(must(await db.rpc("app_finish_venue_signing",{
+      p_token:hash,p_proof:proof,p_name:"Synthetic Signer",p_decline:false,
+    })),"recorded");
+    const signed = first(must(await db.from("app_records").select("status,data").eq("id",agreement.id).single()));
+    assert.equal(signed.status,"signed");
+    assert.equal(signed.data.application_status,"needs_review");
+    assert.equal(first(must(await db.from("app_records").select("status").eq("id",booking.id).single())).status,"proposed");
+    assert.deepEqual(must(await db.from("app_records").select("id").eq("parent_id",booking.id).eq("kind","invoice")),[]);
+  } finally {
+    must(await db.from("app_venue_signers").delete().eq("agreement_id",agreement.id));
+    must(await db.from("app_messages").delete().eq("record_id",agreement.id));
+    must(await db.from("app_records").delete().eq("parent_id",booking.id));
+    must(await db.from("app_records").delete().eq("id",booking.id));
+  }
+  console.log("✓ Signing records the issued agreement without applying it to a reassigned booking");
+}
 
 {
   const phone = "+14155550116";

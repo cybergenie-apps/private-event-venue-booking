@@ -8,7 +8,7 @@ import { weeklyOccurrences } from "../../lib/weekly-occurrences";
 
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
   ids:Record<string,string>;vendor:string;ownerEmail:string;vendorEmail:string;guestEmail:string;
-  otherEmail:string;password:string;unusedAt:string;unusedEnd:string;
+  otherEmail:string;scopedEmail:string;password:string;unusedAt:string;unusedEnd:string;
 };
 const zone = "America/Los_Angeles";
 const dialog = (page:Page) => page.getByRole("dialog");
@@ -288,6 +288,73 @@ testWithGuest("category workflow from public form to a persisted outcome",async 
   throw new Error("Unknown application workflow");
 });
 
+testWithGuest("public inquiries keep a separate contact until customer ownership is verified",async ({page,guest})=>{
+  const body={mode:"inquiry",offer:fixture.ids.offer,requestId:randomUUID(),name:"Synthetic returning guest",email:fixture.guestEmail,
+    data:{guests:18,starts_at:localInput(fixture.unusedAt,zone),ends_at:localInput(fixture.unusedEnd,zone)}};
+  const first=await guest.request.post("/api/intake",{data:body});
+  expect(first.status()).toBe(201);
+  const received=await first.json() as {id:string;portal:string};
+  const retry=await guest.request.post("/api/intake",{data:body});
+  expect(retry.status()).toBe(201);
+  expect((await retry.json()).id).toBe(received.id);
+
+  const portalParams={params:{token:received.portal.split("/").at(-1)!}};
+  const portal=await guest.request.get("/api/portal",portalParams);
+  expect(portal.ok()).toBeTruthy();
+  expect(await portal.json()).toMatchObject({title:"Inquiry from Synthetic returning guest"});
+  await signIn(page);
+  await signIn(guest,fixture.guestEmail);
+  const records=async (actor:Page)=>{
+    const reply=await actor.request.get("/api/workspace");
+    expect(reply.ok()).toBeTruthy();
+    return (await reply.json()).records as AppRecord[];
+  };
+  const pending=(await records(page)).find(row=>row.id===received.id)!;
+  expect(!!pending.customer_id && pending.customer_id!==fixture.ids.member).toBe(true);
+  expect((await records(guest)).some(row=>row.id===received.id)).toBe(false);
+
+  const verified=await guest.request.post("/api/intake",{data:{...body,requestId:randomUUID()}});
+  expect(verified.status()).toBe(201);
+  const verifiedId=(await verified.json()).id;
+  expect((await records(guest)).find(row=>row.id===verifiedId)?.customer_id).toBe(fixture.ids.member);
+
+  const associated=await page.request.post("/api/record",{data:{
+    id:pending.id,kind:pending.kind,title:pending.title,version:pending.version,data:{customer:fixture.ids.member},
+  }});
+  expect(associated.ok()).toBeTruthy();
+  expect((await records(guest)).some(row=>row.id===received.id)).toBe(true);
+  expect((await guest.request.get("/api/portal",portalParams)).status()).toBe(404);
+});
+
+testWithGuest("an anonymous package request keeps its own contact and deposit",async ({page,guest})=>{
+  const later=(value:string)=>localInput(new Date(Date.parse(value)+45*86400000).toISOString(),zone);
+  await guest.goto("/request?mode=package&offer="+fixture.ids.offer);
+  await expect(guest.getByRole("radio",{name:/Supper Club Package/})).toBeChecked();
+  await contact(guest,"Synthetic package guest",fixture.guestEmail);
+  await guest.getByLabel("Starts at",{exact:true}).fill(later(fixture.unusedAt));
+  await guest.getByLabel("Ends at",{exact:true}).fill(later(fixture.unusedEnd));
+  await guest.getByRole("button",{name:"Hold this package"}).click();
+  await expect(guest).toHaveURL(/\/portal\//);
+  const token=new URL(guest.url()).pathname.split("/").at(-1)!;
+  const portal=await guest.request.get("/api/portal",{params:{token}});
+  expect(portal.ok()).toBeTruthy();
+  const proposal=await portal.json() as {id:string;status:string};
+  expect(proposal.status).toBe("proposed");
+  await accept(guest,"Accept proposal");
+  await expect(guest.getByRole("heading",{name:"Booking invoices"})).toBeVisible();
+
+  await signIn(page);
+  const staff=await page.request.get("/api/workspace");
+  expect(staff.ok()).toBeTruthy();
+  const rows=(await staff.json()).records as AppRecord[];
+  const booking=rows.find(row=>row.id===proposal.id);
+  expect(booking?.customer_id).toBeTruthy();
+  expect(booking?.customer_id).not.toBe(fixture.ids.member);
+  expect(rows.find(row=>row.kind==="invoice" && row.parent_id===proposal.id)).toMatchObject({
+    customer_id:booking?.customer_id,amount_cents:30000,
+  });
+});
+
 test("venue prep templates create the event tasks once",async ({page}) => {
   await signIn(page);
   await chooseRow(page,"event","Harbor team dinner");
@@ -412,6 +479,58 @@ test("one venue receipt allocates to two invoices and reverses as one entry",asy
   expect((await checked.json())[0].reversed_at).toBeTruthy();
 });
 
+testWithGuest("only staff can share published invoices and customers cannot see scheduled invoices",async ({page,guest,request})=>{
+  const {admin,first,must}=await import("../../lib/database");
+  const db=admin();
+  const invoice=first(must(await db.from("app_records").insert({
+    kind:"invoice",title:"Synthetic scheduled invoice",status:"scheduled",customer_id:fixture.ids.member,
+    location_id:fixture.ids.site,parent_id:fixture.ids.primary,amount_cents:2500,data:{due_on:"2099-01-01"},
+  }).select("id").single()));
+  try {
+    await signIn(page,fixture.scopedEmail);
+    await signIn(guest,fixture.guestEmail);
+    const details="/api/record?id="+invoice.id;
+    const body={data:{id:invoice.id}};
+    const customerRecords=async () => {
+      const workspace=await guest.request.get("/api/workspace");
+      expect(workspace.ok()).toBeTruthy();
+      return (await workspace.json()).records as AppRecord[];
+    };
+    expect((await page.request.get(details)).ok()).toBeTruthy();
+    await page.goto("/workspace?record="+invoice.id);
+    await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+    await expect(dialog(page).getByRole("heading",{name:"Send a reminder or update"})).toBeVisible();
+    await expect(dialog(page).getByRole("button",{name:"Create customer link"})).toHaveCount(0);
+    await expect(dialog(page).getByLabel("Include customer link")).toHaveCount(0);
+    await dialog(page).screenshot({path:"artifacts/scheduled-invoice-sharing.png",animations:"disabled"});
+    const message={id:invoice.id,channel:"email",subject:"Synthetic reminder",body:"Synthetic message",link:true};
+    expect((await page.request.post("/api/message",{data:message})).status()).toBe(409);
+    expect((await page.request.post("/api/share",body)).status()).toBe(409);
+    expect((await guest.request.get(details)).status()).toBe(404);
+    expect((await customerRecords()).some(row=>row.id===invoice.id)).toBe(false);
+
+    must(await db.from("app_records").update({status:"open"}).eq("id",invoice.id));
+    expect((await guest.request.get(details)).ok()).toBeTruthy();
+    const published=(await customerRecords()).find(row=>row.id===invoice.id);
+    expect(published).toBeDefined();
+    expect(published).not.toHaveProperty("customer_revision");
+    await page.reload();
+    await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+    await expect(dialog(page).getByRole("button",{name:"Create customer link"})).toBeVisible();
+    await expect(dialog(page).getByLabel("Include customer link")).toBeChecked();
+    await dialog(page).screenshot({path:"artifacts/published-invoice-sharing.png",animations:"disabled"});
+    expect((await guest.request.post("/api/share",body)).status()).toBe(403);
+    const issued=await page.request.post("/api/share",body);
+    expect(issued.ok()).toBeTruthy();
+    const url=(await issued.json()).url as string;
+    const opening=await request.get("/api/portal",{params:{token:url.split("/").at(-1)!}});
+    expect(opening.ok()).toBeTruthy();
+    expect(await opening.json()).toMatchObject({status:"open",amount_cents:2500});
+  } finally {
+    must(await db.from("app_records").delete().eq("id",invoice.id));
+  }
+});
+
 testWithGuest("published room search hands off the inquiry and calendar subscriptions can be revoked",async ({page,guest})=>{
   await signIn(page);
   const snapshot=await page.request.get("/api/workspace");
@@ -441,6 +560,83 @@ testWithGuest("published room search hands off the inquiry and calendar subscrip
   const revoke=await page.request.post("/api/calendar/feeds",{data:{action:"revoke",id}});
   expect(revoke.ok()).toBeTruthy();
   expect((await guest.request.get(url)).status()).toBe(404);
+});
+
+testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",async ({page,guest})=>{
+  await signIn(page);
+  const venueZone="America/New_York";
+  const venue=await page.request.post("/api/record",{data:{
+    kind:"location",title:"Eastern test venue",status:"active",data:{timezone:venueZone},
+  }});
+  expect(venue.ok()).toBeTruthy();
+  const {id:location,title:venueTitle,version:venueVersion}=await venue.json() as AppRecord;
+  const room=await page.request.post("/api/record",{data:{
+    kind:"space",title:"Eastern test room",status:"active",data:{location,guest_capacity:30,capacity:1,public:true},
+  }});
+  expect(room.ok()).toBeTruthy();
+
+  const instant=(value:string)=>new Date(Date.parse(value)+30*86400000);
+  const starts=localInput(instant(fixture.unusedAt).toISOString(),venueZone);
+  const ends=localInput(instant(fixture.unusedEnd).toISOString(),venueZone);
+  await guest.goto("/embed?"+new URLSearchParams({location,starts,ends,guests:"12"}));
+  await guest.getByRole("link",{name:"Request this room"}).click();
+  const handoff=guest.url();
+  const label=guest.getByText("Times shown in America/New York.",{exact:true});
+  await expect(label).toBeVisible();
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Ends at",{exact:true})).toHaveValue(ends);
+  await guest.screenshot({path:"artifacts/guest-request-venue-time-desktop.png",animations:"disabled",fullPage:true});
+  await guest.setViewportSize({width:390,height:844});
+  await expect(label).toBeVisible();
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+  expect(await guest.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await guest.screenshot({path:"artifacts/guest-request-venue-time.png",animations:"disabled",fullPage:true});
+
+  await contact(guest,"Synthetic eastern guest",uniqueEmail("eastern"));
+  await guest.getByRole("button",{name:"Send inquiry",exact:true}).click();
+  await expect(guest).toHaveURL(/\/portal\//);
+  const token=new URL(guest.url()).pathname.split("/").at(-1)!;
+  const submitted=await guest.request.get("/api/portal",{params:{token}});
+  expect(submitted.ok()).toBeTruthy();
+  const saved=await submitted.json() as {starts_at:string;ends_at:string;data:{timezone:string}};
+  expect(saved.data.timezone).toBe(venueZone);
+  expect(Date.parse(saved.starts_at)).toBe(instant(fixture.unusedAt).valueOf());
+  expect(Date.parse(saved.ends_at)).toBe(instant(fixture.unusedEnd).valueOf());
+
+  const {id:space,title,version}=await room.json() as AppRecord;
+  await guest.goto("/request?"+new URLSearchParams({mode:"inquiry",location:fixture.ids.site,space,starts,ends,guests:"12"}));
+  const roomAlert=guest.getByRole("alert").filter({hasText:"This room"});
+  await expect(roomAlert).toContainText("This room is no longer available.");
+  await expect(guest.getByText("Room and date carried over from availability search.")).toHaveCount(0);
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+
+  await guest.goto(handoff);
+  await contact(guest,"Synthetic guest with a changed time zone",uniqueEmail("changed-zone"));
+  const springForwardStart="2030-10-06T02:30";
+  await guest.getByLabel("Starts at",{exact:true}).fill(springForwardStart);
+  await guest.getByLabel("Ends at",{exact:true}).fill("2030-10-06T04:00");
+  const changedZone=await page.request.post("/api/record",{data:{
+    id:location,kind:"location",title:venueTitle,version:venueVersion,data:{timezone:"Australia/Sydney"},
+  }});
+  expect(changedZone.ok()).toBeTruthy();
+  const send=guest.getByRole("button",{name:"Send inquiry",exact:true});
+  await send.click();
+  await expect(guest.getByRole("alert").filter({hasText:"The venue time zone changed"})).toBeVisible();
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(springForwardStart);
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+
+  await guest.goto(handoff);
+  await contact(guest,"Synthetic guest with a changed room",uniqueEmail("changed-room"));
+  const withdrawn=await page.request.post("/api/record",{data:{id:space,kind:"space",title,version,data:{public:false}}});
+  expect(withdrawn.ok()).toBeTruthy();
+  await send.click();
+  await expect(roomAlert).toContainText("Review the times before sending a general inquiry.");
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Ends at",{exact:true})).toHaveValue(ends);
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+  await send.click();
+  await expect(guest).toHaveURL(/\/portal\//);
 });
 
 test("room calendars include combined bookings on both sides of local midnight",async ({page})=>{
@@ -615,7 +811,7 @@ testWithGuest("weekly room bookings skip conflicts and the same request can be r
   const {records}=await (await page.request.get("/api/workspace")).json() as {records:AppRecord[]};
   const copies=records.filter(row=>row.id!==original.id&&row.title===original.title);
   expect(copies).toHaveLength(1);
-  expect(copies[0].starts_at!.slice(0,19)).toBe(available.startsAt.slice(0,19));
+  expect(Date.parse(copies[0].starts_at!)).toBe(Date.parse(available.startsAt));
   expect(copies[0].amount_cents).toBe(0);
   expect(copies[0].data.contract??"").toBe("");
   const wouldDoubleBook=await page.request.post("/api/record",{data:{kind:"event",title:"Conflicting follow-up",status:"confirmed",
