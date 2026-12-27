@@ -22,16 +22,15 @@ export default async function RequestPage({searchParams}:{searchParams:Promise<{
   let initialError:string|undefined;
   if (params.mode==="inquiry" && space.success && location.success) {
     const venue=await publishedRoomVenue(admin(),space.data,location.data).catch((error:unknown) => {
-      if (error instanceof AppError && (error.status===404 || error.status===409)) return null;
-      throw error;
+      if (!(error instanceof AppError && error.code==="ROOM_UNAVAILABLE")) throw error;
+      initialError=error.message;
+      return null;
     });
     initialData={starts_at:params.starts??"",ends_at:params.ends??"",guests:params.guests??"20"};
     if (venue) {
       initialData.location=venue.id;
       initialData.requested_spaces=[space.data];
       roomZone=stringValue(venue.data.timezone)||defaultZone;
-    } else {
-      initialError="This room is no longer available. Review the times before sending a general inquiry.";
     }
   }
   return <><PublicHeader/><PublicRequest initialMode={params.mode} initialOffer={params.offer} pass={params.pass}

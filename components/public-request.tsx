@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { definition } from "@/lib/definition";
 import type { AppDefinition, Intake, PublicOffer } from "@/lib/model";
 import { stringValue } from "@/lib/model";
-import { defaultValue, displayDate, Failure, FieldInput, Glyph, messageOf, Money, requestJson, sendFile } from "./ui";
+import { ApiError, defaultValue, displayDate, Failure, FieldInput, Glyph, messageOf, Money, requestJson, sendFile } from "./ui";
 
 const app:AppDefinition = definition;
 type CatalogResponse = {
@@ -66,7 +66,12 @@ export function PublicRequest({initialMode,initialOffer,pass,defaultZone,roomZon
         }
       }
       router.push(result.portal);
-    } catch (error) { setError(messageOf(error)); }
+    } catch (error) {
+      if (error instanceof ApiError && error.code==="ROOM_UNAVAILABLE") {
+        setData(previous=>({...previous,location:undefined,requested_spaces:undefined}));
+      }
+      setError(messageOf(error));
+    }
     finally { setBusy(false); }
   }
 

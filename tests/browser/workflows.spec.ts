@@ -580,6 +580,7 @@ testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",as
   const ends=localInput(instant(fixture.unusedEnd).toISOString(),venueZone);
   await guest.goto("/embed?"+new URLSearchParams({location,starts,ends,guests:"12"}));
   await guest.getByRole("link",{name:"Request this room"}).click();
+  const handoff=guest.url();
   const label=guest.getByText("Times shown in America/New York.",{exact:true});
   await expect(label).toBeVisible();
   await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
@@ -602,12 +603,26 @@ testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",as
   expect(Date.parse(saved.starts_at)).toBe(instant(fixture.unusedAt).valueOf());
   expect(Date.parse(saved.ends_at)).toBe(instant(fixture.unusedEnd).valueOf());
 
-  const {id:space}=await room.json() as {id:string};
+  const {id:space,title,version}=await room.json() as AppRecord;
   await guest.goto("/request?"+new URLSearchParams({mode:"inquiry",location:fixture.ids.site,space,starts,ends,guests:"12"}));
-  await expect(guest.getByRole("alert")).toContainText("This room is no longer available.");
+  const roomAlert=guest.getByRole("alert").filter({hasText:"This room"});
+  await expect(roomAlert).toContainText("This room is no longer available.");
   await expect(guest.getByText("Room and date carried over from availability search.")).toHaveCount(0);
   await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
   await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+
+  await guest.goto(handoff);
+  await contact(guest,"Synthetic guest with a changed room",uniqueEmail("changed-room"));
+  const withdrawn=await page.request.post("/api/record",{data:{id:space,kind:"space",title,version,data:{public:false}}});
+  expect(withdrawn.ok()).toBeTruthy();
+  const send=guest.getByRole("button",{name:"Send inquiry",exact:true});
+  await send.click();
+  await expect(roomAlert).toContainText("Review the times before sending a general inquiry.");
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Ends at",{exact:true})).toHaveValue(ends);
+  await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
+  await send.click();
+  await expect(guest).toHaveURL(/\/portal\//);
 });
 
 test("room calendars include combined bookings on both sides of local midnight",async ({page})=>{
