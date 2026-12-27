@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Intake, AppRecord, FieldValue, Profile, PublicOffer, PortalView, RecordData } from "./model";
 import { labelFor, numberValue, publishedInvoiceStates, stringValue } from "./model";
 import { admin, first, must, type AdminClient } from "./database";
-import { assertOperator, assertReader, copiedValue, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
+import { assertOperator, assertReader, copiedValue, defaultZone, definition, entityFor, prepareRecord, recordById, writePrepared } from "./records";
 import { AppError, e164, type IntakeInput } from "./validation";
 import { allowedPayments } from "./payment-rules";
 import { publishedRoomVenue } from "./venue-availability";
@@ -95,6 +95,12 @@ function inputValue(value: unknown): FieldValue {
   return null;
 }
 
+function assertRoomTimeZone(expected:string,actual:string) {
+  if (expected && expected!==actual) {
+    throw new AppError("The venue time zone changed. Review the times before sending a general inquiry.",409,"ROOM_UNAVAILABLE");
+  }
+}
+
 export async function submitIntake(input: IntakeInput, profile:Profile|null) {
   const db = admin();
   const mode = modeFor(input.mode);
@@ -112,11 +118,13 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
     }
   }
 
+  const expectedRoomZone=stringValue(input.data.room_timezone);
   if(mode.kind==="inquiry"&&Array.isArray(data.requested_spaces)&&data.requested_spaces.length) {
     if(data.requested_spaces.length!==1 || typeof data.requested_spaces[0]!=="string") throw new AppError("Choose a published room.");
-    data.location=(await publishedRoomVenue(db,data.requested_spaces[0],stringValue(data.location)||undefined)).id;
+    const venue=await publishedRoomVenue(db,data.requested_spaces[0],stringValue(data.location)||undefined);
+    assertRoomTimeZone(expectedRoomZone,stringValue(venue.data.timezone)||defaultZone);
+    data.location=venue.id;
   }else if(mode.kind==="inquiry") delete data.location;
-  const expectedRoomZone=mode.kind==="inquiry"&&data.location ? stringValue(input.data.room_timezone) : "";
   if (mode.key === "package" && offer && Number(inputValue(data.guests)) > numberValue(offer.data.guest_capacity)) {
     throw new AppError("This package cannot fit that party size. Send an event inquiry instead.");
   }
@@ -177,9 +185,7 @@ export async function submitIntake(input: IntakeInput, profile:Profile|null) {
   if (input.smsConsent && !phone) throw new AppError("Enter a mobile number to receive text updates.");
   const run = async (nextStatus: string) => {
     const prepared = await prepareRecord(db,{id:randomUUID(),kind:mode.kind,title,status:nextStatus,data});
-    if (expectedRoomZone && prepared.row.data.timezone!==expectedRoomZone) {
-      throw new AppError("The venue time zone changed. Review the times before sending a general inquiry.",409,"ROOM_UNAVAILABLE");
-    }
+    if (mode.kind==="inquiry" && data.location) assertRoomTimeZone(expectedRoomZone,stringValue(prepared.row.data.timezone));
     return first(must(await db.rpc("app_create_intake",{
       p_key:input.requestId,p_bucket:fingerprint,p_contact:{
         name:input.name,email:input.email,phone,sms_consent:input.smsConsent,verified_customer_id:verifiedCustomer,

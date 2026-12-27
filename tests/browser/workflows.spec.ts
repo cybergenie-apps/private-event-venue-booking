@@ -613,14 +613,17 @@ testWithGuest("a room inquiry keeps the venue time zone on desktop and phone",as
 
   await guest.goto(handoff);
   await contact(guest,"Synthetic guest with a changed time zone",uniqueEmail("changed-zone"));
+  const springForwardStart="2030-10-06T02:30";
+  await guest.getByLabel("Starts at",{exact:true}).fill(springForwardStart);
+  await guest.getByLabel("Ends at",{exact:true}).fill("2030-10-06T04:00");
   const changedZone=await page.request.post("/api/record",{data:{
-    id:location,kind:"location",title:venueTitle,version:venueVersion,data:{timezone:"America/Chicago"},
+    id:location,kind:"location",title:venueTitle,version:venueVersion,data:{timezone:"Australia/Sydney"},
   }});
   expect(changedZone.ok()).toBeTruthy();
   const send=guest.getByRole("button",{name:"Send inquiry",exact:true});
   await send.click();
   await expect(guest.getByRole("alert").filter({hasText:"The venue time zone changed"})).toBeVisible();
-  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(starts);
+  await expect(guest.getByLabel("Starts at",{exact:true})).toHaveValue(springForwardStart);
   await expect(guest.getByLabel("Estimated guest count",{exact:true})).toHaveValue("12");
 
   await guest.goto(handoff);
