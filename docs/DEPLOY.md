@@ -73,7 +73,7 @@ For a first install, create a new Supabase project. The migration files in `supa
 
 #### Guest links after upgrade
 
-The `20261226231530_bind_customer_links` migration expires previously issued guest links. Use **Customer tools** to issue replacements for active bookings and invoices. A new link also expires when the booking changes customers.
+The `20261226231530_bind_customer_links` migration expires previously issued guest links. Use **Customer tools** to issue replacements for active bookings and invoices. A new link also expires if the record it opens changes customers.
 
 #### Configure Twilio
 

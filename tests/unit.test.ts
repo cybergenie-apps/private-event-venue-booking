@@ -12,8 +12,10 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { assertReader } from "../lib/records";
+import { assertReader, visibleRecord } from "../lib/records";
 import { publicAlternates } from "../lib/public-metadata";
+import { savePortalLink } from "../lib/intake";
+import type { AdminClient } from "../lib/database";
 
 const app:AppDefinition = definition;
 test("public canonicals use only the configured HTTPS origin and entry path", () => {
@@ -141,6 +143,13 @@ test("scheduled invoices stay staff-only until published", () => {
     assert.doesNotThrow(() => assertReader(customer,{...invoice,status}));
     assert.throws(() => assertReader({...customer,customer_id:"unrelated"},{...invoice,status}),/not be found/);
   }
+  assert.equal("customer_revision" in visibleRecord(customer,{...invoice,status:"open"}),false);
+});
+
+test("unpublished invoice links are rejected before writing a grant", async () => {
+  const db={rpc:()=>assert.fail("An unpublished invoice must not create a grant")} as unknown as AdminClient;
+  const invoice={kind:"invoice",status:"scheduled"} as AppRecord;
+  await assert.rejects(savePortalLink(db,invoice,"synthetic-token","2099-01-01"),/Publish this invoice/);
 });
 test("phone numbers normalize country codes for transactional consent", () => {
   assert.equal(e164("(415) 555-0101"),"+14155550101");

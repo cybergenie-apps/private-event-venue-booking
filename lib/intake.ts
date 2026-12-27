@@ -67,9 +67,14 @@ export async function portalRecord(db: AdminClient, token: string) {
   return row;
 }
 
-export async function savePortalLink(db:AdminClient, row:AppRecord, token:string, expires:string) {
-  must(await db.from("app_portal_links").insert({
-    token_hash:tokenHash(token),record_id:row.id,customer_revision:row.customer_revision,expires_at:expires,
+export async function savePortalLink(db:AdminClient, row:AppRecord, token:string, expires:string,
+  source?:Pick<AppRecord,"id"|"customer_revision">) {
+  if (row.kind === "invoice" && !publishedInvoiceStates.includes(row.status)) {
+    throw new AppError("Publish this invoice before creating a customer link.",409,"STATUS");
+  }
+  must(await db.rpc("app_issue_portal_link",{
+    p_hash:tokenHash(token),p_record:row.id,p_revision:row.customer_revision,p_expires:expires,
+    p_source:source?.id??null,p_source_revision:source?.customer_revision??null,
   }));
 }
 
@@ -79,9 +84,6 @@ export async function createPortalLink(profile: Profile, id: string) {
   const row = await recordById(db,id);
   assertReader(profile,row);
   if (row.kind === "task" || entityFor(row.kind).section !== "operations") throw new AppError("Choose a workflow record to share.");
-  if (row.kind === "invoice" && !publishedInvoiceStates.includes(row.status)) {
-    throw new AppError("Publish this invoice before creating a customer link.",409,"STATUS");
-  }
   const token = newToken();
   const expires = new Date(Date.now() + 30*86400000).toISOString();
   await savePortalLink(db,row,token,expires);
@@ -244,7 +246,7 @@ export async function portalAction(token: string, command: "accept"|"cancel"|"wa
         data:{reservation:row.id,customer:row.customer_id,location:row.location_id,details:text}});
       await writePrepared(db,prepared,undefined,{origin:"guest"});
     } else {
-      must(await db.from("app_events").insert({record_id:row.id,type:"guest_message",detail:{message:text}}));
+      must(await db.rpc("app_record_portal_message",{p_record:row.id,p_revision:row.customer_revision,p_message:text}));
     }
     return {message:"Your message was shared."};
   }

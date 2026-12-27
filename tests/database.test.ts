@@ -32,8 +32,11 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
 
 {
   const item = first(must(await db.from("app_records").insert({
-    kind:"inquiry",title:"Synthetic link ownership check",status:"new",customer_id:fixture.ids.member,
+    kind:"event",title:"Synthetic link ownership check",status:"proposed",customer_id:fixture.ids.member,
   }).select("*").single())) as AppRecord;
+  const invoice=first(must(await db.from("app_records").insert({
+    kind:"invoice",title:"Synthetic linked invoice",status:"open",customer_id:fixture.ids.member,parent_id:item.id,
+  }).select("id,customer_revision").single()));
   const expires = new Date(Date.now()+3600000).toISOString();
   const issue = (revision:number) => db.from("app_portal_links").insert({
     record_id:item.id,token_hash:randomUUID(),expires_at:expires,customer_revision:revision,
@@ -42,11 +45,25 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
     .update({customer_id:customer}).eq("id",item.id).select("customer_revision").single())).customer_revision;
   const activeLinks = async () => must(await db.from("app_portal_links").select("token_hash").eq("record_id",item.id)
     .gt("expires_at",new Date().toISOString())) ?? [];
+  const message=(revision:number)=>db.rpc("app_record_portal_message",{
+    p_record:item.id,p_revision:revision,p_message:"Synthetic message",
+  });
+  const linkedInvoice=(revision:number)=>db.rpc("app_issue_portal_link",{
+    p_record:invoice.id,p_revision:invoice.customer_revision,p_hash:randomUUID(),p_expires:expires,
+    p_source:item.id,p_source_revision:revision,
+  });
   try {
     must(await issue(item.customer_revision));
     assert.equal((await activeLinks()).length,1);
+    assert.ok((await guest.rpc("app_record_portal_message",{
+      p_record:item.id,p_revision:item.customer_revision,p_message:"Synthetic message",
+    })).error);
+    must(await message(item.customer_revision));
+    must(await linkedInvoice(item.customer_revision));
     const next = await reassign(fixture.ids.other);
     assert.equal((await activeLinks()).length,0);
+    assert.match((await message(item.customer_revision)).error?.message ?? "",/STALE:/);
+    assert.match((await linkedInvoice(item.customer_revision)).error?.message ?? "",/STALE:/);
     must(await issue(next));
     assert.equal((await activeLinks()).length,1);
     const returned = await reassign(fixture.ids.member);
@@ -56,9 +73,10 @@ console.log("✓ Migrations, authentication, row access, and restricted RPCs");
     must(await issue(returned));
     assert.equal((await activeLinks()).length,1);
   } finally {
+    must(await db.from("app_records").delete().eq("id",invoice.id));
     must(await db.from("app_records").delete().eq("id",item.id));
   }
-  console.log("✓ Guest links expire on customer changes and stay expired after a second reassignment");
+  console.log("✓ Guest grants, messages, and invoice-link creation follow current booking ownership");
 }
 
 {

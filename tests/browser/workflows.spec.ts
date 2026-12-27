@@ -8,7 +8,7 @@ import { weeklyOccurrences } from "../../lib/weekly-occurrences";
 
 const fixture = JSON.parse(readFileSync("artifacts/demo.json","utf8")) as {
   ids:Record<string,string>;vendor:string;ownerEmail:string;vendorEmail:string;guestEmail:string;
-  otherEmail:string;password:string;unusedAt:string;unusedEnd:string;
+  otherEmail:string;scopedEmail:string;password:string;unusedAt:string;unusedEnd:string;
 };
 const zone = "America/Los_Angeles";
 const dialog = (page:Page) => page.getByRole("dialog");
@@ -487,7 +487,7 @@ testWithGuest("only staff can share published invoices and customers cannot see 
     location_id:fixture.ids.site,parent_id:fixture.ids.primary,amount_cents:2500,data:{due_on:"2099-01-01"},
   }).select("id").single()));
   try {
-    await signIn(page);
+    await signIn(page,fixture.scopedEmail);
     await signIn(guest,fixture.guestEmail);
     const details="/api/record?id="+invoice.id;
     const body={data:{id:invoice.id}};
@@ -497,13 +497,28 @@ testWithGuest("only staff can share published invoices and customers cannot see 
       return (await workspace.json()).records as AppRecord[];
     };
     expect((await page.request.get(details)).ok()).toBeTruthy();
+    await page.goto("/workspace?record="+invoice.id);
+    await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+    await expect(dialog(page).getByRole("heading",{name:"Send a reminder or update"})).toBeVisible();
+    await expect(dialog(page).getByRole("button",{name:"Create customer link"})).toHaveCount(0);
+    await expect(dialog(page).getByLabel("Include customer link")).toHaveCount(0);
+    await dialog(page).screenshot({path:"artifacts/scheduled-invoice-sharing.png",animations:"disabled"});
+    const message={id:invoice.id,channel:"email",subject:"Synthetic reminder",body:"Synthetic message",link:true};
+    expect((await page.request.post("/api/message",{data:message})).status()).toBe(409);
     expect((await page.request.post("/api/share",body)).status()).toBe(409);
     expect((await guest.request.get(details)).status()).toBe(404);
     expect((await customerRecords()).some(row=>row.id===invoice.id)).toBe(false);
 
     must(await db.from("app_records").update({status:"open"}).eq("id",invoice.id));
     expect((await guest.request.get(details)).ok()).toBeTruthy();
-    expect((await customerRecords()).some(row=>row.id===invoice.id)).toBe(true);
+    const published=(await customerRecords()).find(row=>row.id===invoice.id);
+    expect(published).toBeDefined();
+    expect(published).not.toHaveProperty("customer_revision");
+    await page.reload();
+    await dialog(page).getByRole("button",{name:"Customer tools",exact:true}).click();
+    await expect(dialog(page).getByRole("button",{name:"Create customer link"})).toBeVisible();
+    await expect(dialog(page).getByLabel("Include customer link")).toBeChecked();
+    await dialog(page).screenshot({path:"artifacts/published-invoice-sharing.png",animations:"disabled"});
     expect((await guest.request.post("/api/share",body)).status()).toBe(403);
     const issued=await page.request.post("/api/share",body);
     expect(issued.ok()).toBeTruthy();

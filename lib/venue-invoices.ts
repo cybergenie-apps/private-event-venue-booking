@@ -29,7 +29,7 @@ export async function venueInvoiceLink(sourceToken:string,id:string) {
     throw new AppError("This invoice is unavailable.",404);
   }
   const token=newToken();
-  await savePortalLink(db,invoice,token,new Date(Date.now()+20*60000).toISOString());
+  await savePortalLink(db,invoice,token,new Date(Date.now()+20*60000).toISOString(),event);
   return {url:"/portal/"+token};
 }
 

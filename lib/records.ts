@@ -379,13 +379,17 @@ export async function listWorkspace(profile: Profile) {
   return rows.map((row) => visibleRecord(profile,row));
 }
 
-export function visibleRecord(profile: Profile,row:AppRecord):AppRecord {
+export function visibleRecord(profile: Profile,row:AppRecord):Omit<AppRecord,"customer_revision"> {
   if (isOperator(profile)) return row;
   const fields = profile.role === "vendor" ? new Set([
     ...entityFor(row.kind).expose ?? [],"entry_notes","availability","resolution","timezone",
   ]) : new Set([...entityFor(row.kind).expose ?? [],"payment_status","paid_cents","timezone"]);
   if (row.kind === "customer") fields.add("email");
-  return {...row, data:Object.fromEntries(Object.entries(row.data).filter(([key]) => fields.has(key)))};
+  const {id,kind,title,status,customer_id,location_id,assignee_id,parent_id,
+    starts_at,ends_at,hold_until,amount_cents,version,created_at,updated_at} = row;
+  const data=Object.fromEntries(Object.entries(row.data).filter(([key]) => fields.has(key)));
+  return {id,kind,title,status,data,customer_id,location_id,assignee_id,parent_id,
+    starts_at,ends_at,hold_until,amount_cents,version,created_at,updated_at};
 }
 
 export function draftFor(entity: Entity, kind: string, data: Record<string, FieldValue>, title: string): RecordDraft {
