@@ -5,7 +5,9 @@ import { appOrigin } from "./lib/database";
 
 loadDemoEnv();
 const url = new URL(appOrigin());
-if (url.protocol !== "http:") throw new Error("Browser tests require a local HTTP app URL.");
+if (url.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(url.hostname)) {
+  throw new Error("Browser tests require APP_URL on HTTP with 127.0.0.1 or [::1].");
+}
 const host = url.hostname === "[::1]" ? "::1" : "127.0.0.1";
 const server = existsSync(".next/BUILD_ID") ? "start" : "dev";
 
