@@ -70,7 +70,7 @@ test("fresh demo startup rejects an inherited service key before launching Supab
   const directory = mkdtempSync(join(tmpdir(),"venue-demo-key-test-"));
   t.after(() => rmSync(directory,{recursive:true,force:true}));
   const result = spawnSync(process.execPath,[resolve("scripts/local.mjs")],{
-    cwd:directory,env:{SUPABASE_SERVICE_ROLE_KEY:"synthetic-export"},encoding:"utf8",
+    cwd:directory,env:{NODE_ENV:"test",SUPABASE_SERVICE_ROLE_KEY:"synthetic-export"},encoding:"utf8",
   });
   assert.notEqual(result.status,0);
   assert.match(result.stderr,/Unset SUPABASE_SERVICE_ROLE_KEY/);
