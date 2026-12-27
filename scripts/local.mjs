@@ -13,9 +13,6 @@ if (current && (current.INTEGRATIONS_MODE !== "demo" ||
   throw new Error("Move your existing hosted .env.local before setting up the local demo.");
 }
 assertDemoOverrides({...current,APP_URL:appUrl,INTEGRATIONS_MODE:"demo"});
-if (process.env.NEXT_PUBLIC_SUPABASE_URL && !isLoopbackHttpUrl(process.env.NEXT_PUBLIC_SUPABASE_URL)) {
-  throw new Error("Unset NEXT_PUBLIC_SUPABASE_URL in this shell before running the local demo.");
-}
 
 const executable = resolve("node_modules",".bin",process.platform === "win32" ? "supabase.cmd" : "supabase");
 const redact = (text) => text.replace(/eyJ[\w.-]{30,}|sb_(?:secret|publishable)_[\w.-]+|postgres(?:ql)?:\/\/\S+/g,"[redacted]");

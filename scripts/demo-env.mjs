@@ -23,7 +23,7 @@ export function readLocalEnv() {
 
 export function assertDemoOverrides(expected) {
   for (const key of connectionKeys) {
-    if (expected[key] !== undefined && process.env[key] !== undefined && process.env[key] !== expected[key]) {
+    if (process.env[key] !== undefined && process.env[key] !== expected[key]) {
       throw new Error("Unset " + key + " in this shell before running the local demo.");
     }
   }
@@ -35,7 +35,8 @@ export function assertDemoOverrides(expected) {
 export function loadDemoEnv() {
   const local = readLocalEnv();
   if (local?.INTEGRATIONS_MODE !== "demo" || !isLoopbackHttpUrl(local.APP_URL) ||
-      !isLoopbackHttpUrl(local.NEXT_PUBLIC_SUPABASE_URL)) {
+      !isLoopbackHttpUrl(local.NEXT_PUBLIC_SUPABASE_URL) || !local.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      !local.SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error("Tests require a seeded loopback demo. Run node scripts/local.mjs first.");
   }
   assertDemoOverrides(local);

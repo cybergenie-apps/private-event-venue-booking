@@ -64,6 +64,17 @@ test("local startup rejects a conflicting live mode before launching Supabase", 
   assert.doesNotMatch(result.stdout,/Starting local Supabase/);
 });
 
+test("fresh demo startup rejects an inherited service key before launching Supabase", (t) => {
+  const directory = mkdtempSync(join(tmpdir(),"venue-demo-key-test-"));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const result = spawnSync(process.execPath,[resolve("scripts/local.mjs")],{
+    cwd:directory,env:{SUPABASE_SERVICE_ROLE_KEY:"synthetic-export"},encoding:"utf8",
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/Unset SUPABASE_SERVICE_ROLE_KEY/);
+  assert.doesNotMatch(result.stdout,/Starting local Supabase/);
+});
+
 test("vertical forms and transitions only reference supported business records", () => {
   const kinds = new Set(app.entities.map(({key})=>key));
   assert.equal(kinds.size,app.entities.length);
